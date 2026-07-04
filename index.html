@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chakra Box Plot Demo Gallery</title>
+    <link rel="stylesheet" href="/demo/styles.css" />
+  </head>
+  <body>
+    <main class="demo-shell">
+      <header class="demo-header">
+        <div>
+          <p class="eyebrow">Chakra Box Plot</p>
+          <h1>Distribution Dashboard Gallery</h1>
+          <p class="subhead">Compact SVG box plots for quartiles, whiskers, grouped categories, outliers, and raw point inspection.</p>
+        </div>
+        <div class="demo-actions">
+          <div class="theme-switch" role="radiogroup" aria-label="Color theme">
+            <button type="button" class="theme-option" data-theme-value="light" role="radio" aria-checked="true">
+              <span class="theme-dot" data-tone="light"></span>Light
+            </button>
+            <button type="button" class="theme-option" data-theme-value="midnight" role="radio" aria-checked="false">
+              <span class="theme-dot" data-tone="midnight"></span>Black
+            </button>
+            <button type="button" class="theme-option" data-theme-value="copper" role="radio" aria-checked="false">
+              <span class="theme-dot" data-tone="copper"></span>Copper
+            </button>
+          </div>
+          <button id="regenerate" class="demo-button" type="button">Regenerate data</button>
+        </div>
+      </header>
+
+      <section class="chart-grid" aria-label="Box plot examples">
+        <article class="chart-panel wide" data-chart-id="category">
+          <div class="panel-heading">
+            <h2>Fulfillment Cycle Time</h2>
+            <span>category distributions</span>
+          </div>
+          <div id="chart-category" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel wide" data-chart-id="grouped">
+          <div class="panel-heading">
+            <h2>Grouped SLA Spread</h2>
+            <span>series toggles</span>
+          </div>
+          <div id="chart-grouped" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel" data-chart-id="raw">
+          <div class="panel-heading">
+            <h2>Raw Point Overlay</h2>
+            <span>jittered samples</span>
+          </div>
+          <div id="chart-raw" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel" data-chart-id="horizontal">
+          <div class="panel-heading">
+            <h2>Horizontal Quality Bands</h2>
+            <span>custom axis format</span>
+          </div>
+          <div id="chart-horizontal" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel wide" data-chart-id="outliers">
+          <div class="panel-heading">
+            <h2>Exception Monitoring</h2>
+            <span>outlier hover targets</span>
+          </div>
+          <div id="chart-outliers" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel wide states" data-chart-id="states">
+          <div class="panel-heading">
+            <h2>Loading, Empty, And Error States</h2>
+            <span>state surfaces</span>
+          </div>
+          <div id="chart-loading" class="chart-mount compact"></div>
+          <div id="chart-empty" class="chart-mount compact"></div>
+          <div id="chart-error" class="chart-mount compact"></div>
+        </article>
+      </section>
+    </main>
+
+    <script type="module" src="/demo/main.js"></script>
+  </body>
+</html>

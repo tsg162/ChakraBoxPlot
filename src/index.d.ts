@@ -1,0 +1,198 @@
+export type BoxValue = number | string;
+export type Orientation = "vertical" | "horizontal";
+
+export type Padding = {
+  top: number | string;
+  right: number | string;
+  bottom: number | string;
+  left: number | string;
+};
+
+export type BoxStats = {
+  count: number;
+  min: number | null;
+  max: number | null;
+  q1: number | null;
+  median: number | null;
+  q3: number | null;
+  iqr: number | null;
+  lowerFence: number | null;
+  upperFence: number | null;
+  lowerWhisker: number | null;
+  upperWhisker: number | null;
+  outliers: number[];
+  inliers: number[];
+  values: number[];
+};
+
+export type NormalizedPoint = {
+  value: number;
+  index: number;
+  label?: unknown;
+  category: string;
+  series: string;
+  metadata?: unknown;
+};
+
+export type NormalizedGroup = {
+  id: string;
+  categoryId: string;
+  categoryLabel: string;
+  categoryIndex: number;
+  seriesId: string;
+  seriesLabel: string;
+  seriesIndex: number;
+  values: number[];
+  points: NormalizedPoint[];
+  rawRows: unknown[];
+  stats: BoxStats;
+};
+
+export type NormalizedBoxData = {
+  categories: Array<{ id: string; label: string; value: unknown; index: number }>;
+  series: Array<{ id: string; label: string; value: unknown; index: number }>;
+  groups: NormalizedGroup[];
+};
+
+export type AxisOptions = {
+  visible?: boolean;
+  label?: string;
+  ticks?: number | number[];
+  line?: boolean;
+  tickLine?: boolean;
+  gridLine?: boolean;
+  tickFormat?: (value: unknown) => string;
+};
+
+export type TooltipContext = {
+  type: "box" | "outlier" | "raw";
+  group: NormalizedGroup;
+  point: NormalizedPoint | { value: number; index: number } | null;
+  category: { id: string; label: string };
+  series: { id: string; label: string; color: string };
+  stats: BoxStats;
+  value: number | null;
+  formattedValue: string;
+  chart: BoxPlot;
+};
+
+export type BoxPlotOptions = {
+  data?: Array<Record<string, unknown>> | Record<string, Record<string, unknown>>;
+  categoryKey?: string;
+  seriesKey?: string | null;
+  valueKey?: string;
+  labelKey?: string | null;
+  height?: number;
+  orientation?: Orientation;
+  style?: {
+    background?: string;
+    foreground?: string;
+    fontFamily?: string;
+    fontSize?: number | string;
+    borderRadius?: number | string;
+    padding?: number | string | Partial<Padding>;
+    plotPadding?: number | string | Partial<Padding>;
+  };
+  theme?: {
+    colors?: Record<string, string>;
+    seriesColors?: string[];
+  };
+  stats?: {
+    iqrMultiplier?: number;
+  };
+  boxes?: {
+    widthRatio?: number;
+    minWidth?: number;
+    maxWidth?: number;
+    fillOpacity?: number;
+    strokeWidth?: number;
+    medianStrokeWidth?: number;
+    whiskerStrokeWidth?: number;
+  };
+  rawPoints?: {
+    visible?: boolean;
+    jitter?: number;
+    radius?: number;
+    opacity?: number;
+    fill?: string | null;
+    stroke?: string | null;
+    strokeWidth?: number;
+  };
+  outliers?: {
+    visible?: boolean;
+    radius?: number;
+    fill?: string;
+    strokeWidth?: number;
+  };
+  grid?: {
+    x?: boolean;
+    y?: boolean;
+    strokeWidth?: number;
+    strokeDasharray?: string;
+    opacity?: number;
+  };
+  xAxis?: AxisOptions;
+  yAxis?: AxisOptions;
+  valueScale?: {
+    domain?: [BoxValue, BoxValue] | null;
+    nice?: boolean;
+    zero?: boolean;
+    padding?: number;
+  };
+  tooltip?: {
+    enabled?: boolean;
+    render?: (context: TooltipContext) => string | HTMLElement | SVGElement | DocumentFragment;
+    followCursor?: boolean;
+  };
+  hover?: {
+    dimHiddenSeries?: boolean;
+  };
+  legend?: {
+    enabled?: boolean;
+    position?: "top" | "bottom" | "left" | "right";
+    interactive?: boolean;
+    allowToggleSeries?: boolean;
+  };
+  accessibility?: {
+    label?: string;
+    description?: string;
+  };
+  states?: {
+    loading?: { enabled?: boolean; message?: string };
+    empty?: { message?: string };
+    error?: { enabled?: boolean; message?: string };
+  };
+  onRender?: (state: ChartState) => void;
+  onUpdate?: (state: ChartState) => void;
+  onResize?: (state: ChartState) => void;
+  onHover?: (context: TooltipContext, state: ChartState) => void;
+  onLegendToggle?: (context: unknown) => void;
+};
+
+export type ChartState = {
+  id: string;
+  dimensions: unknown;
+  data: NormalizedBoxData;
+  series: NormalizedBoxData["series"];
+  categories: NormalizedBoxData["categories"];
+  groups: NormalizedGroup[];
+  visibleGroups: NormalizedGroup[];
+  hiddenSeries: string[];
+  hover: TooltipContext | null;
+};
+
+export class BoxPlot {
+  constructor(element: HTMLElement, options?: BoxPlotOptions);
+  element: HTMLElement;
+  update(options?: Partial<BoxPlotOptions>): this;
+  setData(data: BoxPlotOptions["data"]): this;
+  resize(): this;
+  destroy(): void;
+  on(eventName: string, handler: (payload: unknown, state: ChartState) => void): () => void;
+  off(eventName: string, handler: (payload: unknown, state: ChartState) => void): this;
+  getState(): ChartState;
+}
+
+export function createBoxPlot(target: string | HTMLElement, options?: BoxPlotOptions): BoxPlot;
+export function computeBoxStats(values?: BoxValue[], options?: { iqrMultiplier?: number }): BoxStats;
+export function normalizeData(options?: BoxPlotOptions): NormalizedBoxData;
