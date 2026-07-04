@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".cbp-svg")).toHaveCount(5);
+  await expect(page.locator(".cbp-svg")).toHaveCount(8);
 });
 
 async function captureGalleryScreenshot(page, testInfo) {
@@ -19,10 +19,24 @@ async function captureGalleryScreenshot(page, testInfo) {
 
 test("renders the gallery and captures a full-page artifact", async ({ page }, testInfo) => {
   await expect(page.locator('[data-chart-id="category"] .cbp-box')).toHaveCount(4);
+  await expect(page.locator('[data-chart-id="category"] .cbp-data-label')).toHaveCount(20);
   await expect(page.locator('[data-chart-id="grouped"] .cbp-box')).toHaveCount(9);
-  await expect(page.locator('[data-chart-id="raw"] .cbp-raw-point')).toHaveCount(109);
+  await expect(page.locator('[data-chart-id="grouped"] .cbp-data-label')).toHaveCount(45);
+  await expect(page.locator('[data-chart-id="labeled"] .cbp-box-label')).toHaveCount(6);
+  await expect(page.locator('[data-chart-id="labeled"] .cbp-data-label')).toHaveCount(30);
+  await expect(page.locator('[data-chart-id="single"] .cbp-box')).toHaveCount(1);
+  await expect(page.locator('[data-chart-id="single"] .cbp-box-label')).toContainText("Current week");
+  await expect(page.locator('[data-chart-id="single"] .cbp-data-label')).toHaveCount(5);
+  await expect(page.locator('[data-chart-id="single"] .cbp-category-tick')).toHaveCount(0);
+  await expect(page.locator('[data-chart-id="raw"] .cbp-raw-point')).toHaveCount(106);
+  await expect(page.locator('[data-chart-id="raw"] .cbp-outlier')).toHaveCount(3);
+  await expect(page.locator('[data-chart-id="raw"] .cbp-data-label')).toHaveCount(30);
   await expect(page.locator('[data-chart-id="horizontal"] .cbp-box')).toHaveCount(4);
+  await expect(page.locator('[data-chart-id="horizontal"] .cbp-data-label')).toHaveCount(20);
   expect(await page.locator('[data-chart-id="outliers"] .cbp-outlier').count()).toBeGreaterThanOrEqual(3);
+  await expect(page.locator('[data-chart-id="outliers"] .cbp-data-label')).toHaveCount(40);
+  expect(await page.locator('[data-chart-id="swarm"] .cbp-outlier').count()).toBeGreaterThanOrEqual(40);
+  await expect(page.locator('[data-chart-id="swarm"] .cbp-data-label')).toHaveCount(20);
   await expect(page.locator('[data-chart-id="states"] .cbp-state')).toHaveCount(3);
 
   await captureGalleryScreenshot(page, testInfo);
@@ -61,7 +75,7 @@ test("supports theme switching and persists the choice", async ({ page }) => {
   await page.locator('.theme-option[data-theme-value="midnight"]').click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "midnight");
   expect(await panelColor()).not.toBe(lightPanel);
-  await expect(page.locator(".cbp-svg")).toHaveCount(5);
+  await expect(page.locator(".cbp-svg")).toHaveCount(8);
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "midnight");
@@ -74,7 +88,7 @@ test("renders usable responsive charts on mobile width", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 1000 });
   await page.reload();
   await expect(page.locator(".chart-grid")).toBeVisible();
-  await expect(page.locator(".cbp-svg")).toHaveCount(5);
+  await expect(page.locator(".cbp-svg")).toHaveCount(8);
   await expect(page.locator('[data-chart-id="grouped"] .cbp-box')).toHaveCount(9);
   await page.locator('[data-chart-id="outliers"] .cbp-outlier').first().hover();
   await expect(page.locator('[data-chart-id="outliers"] .cbp-tooltip')).toHaveAttribute(

@@ -11,7 +11,16 @@ const DEFAULT_COLORS = [
   "#4f46e5"
 ];
 
+const DATA_LABEL_METRICS = [
+  { key: "lowerWhisker", label: "Min" },
+  { key: "q1", label: "Q1" },
+  { key: "median", label: "Median" },
+  { key: "q3", label: "Q3" },
+  { key: "upperWhisker", label: "Max" }
+];
+
 const DEFAULT_OPTIONS = {
+  mode: "auto",
   data: [],
   categoryKey: "category",
   seriesKey: null,
@@ -57,6 +66,27 @@ const DEFAULT_OPTIONS = {
     medianStrokeWidth: 2.4,
     whiskerStrokeWidth: 1.7
   },
+  layout: {
+    groupWidthRatio: 0.64
+  },
+  boxLabels: {
+    visible: false,
+    text: null,
+    position: "auto",
+    offset: 8,
+    fill: null,
+    fontSize: 11,
+    fontWeight: 760
+  },
+  dataLabels: {
+    visible: false,
+    metrics: DATA_LABEL_METRICS.map((metric) => metric.key),
+    formatter: null,
+    offset: 8,
+    fill: null,
+    fontSize: 10,
+    fontWeight: 700
+  },
   rawPoints: {
     visible: false,
     jitter: 0.34,
@@ -70,7 +100,11 @@ const DEFAULT_OPTIONS = {
     visible: true,
     radius: 3.6,
     fill: "#ffffff",
-    strokeWidth: 1.8
+    strokeWidth: 1.8,
+    swarm: true,
+    swarmPadding: 1,
+    swarmWidthRatio: 0.9,
+    maxSwarmWidth: null
   },
   grid: {
     x: false,
@@ -192,6 +226,8 @@ export function computeBoxStats(values = [], options = {}) {
 
 export function normalizeData(options = {}) {
   const rows = toRows(options.data);
+  const mode = resolvePlotMode(options.mode, rows);
+  const standalone = mode === "standalone";
   const categoryKey = options.categoryKey ?? DEFAULT_OPTIONS.categoryKey;
   const seriesKey = options.seriesKey ?? null;
   const valueKey = options.valueKey ?? DEFAULT_OPTIONS.valueKey;
@@ -233,8 +269,10 @@ export function normalizeData(options = {}) {
     const value = asNumber(rawValue);
     if (value === null) return;
 
-    const category = ensureCategory(row?.[categoryKey]);
-    const seriesItem = ensureSeries(seriesKey ? row?.[seriesKey] : "Distribution");
+    const category = standalone ? ensureCategory("Distribution") : ensureCategory(row?.[categoryKey]);
+    const seriesItem = standalone
+      ? ensureSeries("Distribution")
+      : ensureSeries(seriesKey ? row?.[seriesKey] : "Distribution");
     const groupId = `${category.id}::${seriesItem.id}`;
     if (!groups.has(groupId)) {
       groups.set(groupId, {
@@ -255,7 +293,7 @@ export function normalizeData(options = {}) {
     const point = {
       value,
       index: valueIndex,
-      label: labelKey ? row?.[labelKey] : undefined,
+      label: labelKey && isPlainObject(row) ? row?.[labelKey] : undefined,
       category: category.label,
       series: seriesItem.label,
       metadata: cloneObject(row)
@@ -267,7 +305,7 @@ export function normalizeData(options = {}) {
   };
 
   for (const row of rows) {
-    const raw = row?.[valueKey];
+    const raw = standalone && !isPlainObject(row) ? row : row?.[valueKey];
     if (Array.isArray(raw)) {
       raw.forEach((value) => addValue(row, value));
     } else {
@@ -653,7 +691,8 @@ export class BoxPlot {
       if (!group.stats.count) continue;
       const seriesPosition = Math.max(visibleIds.indexOf(group.seriesId), 0);
       const slotCount = Math.max(visibleIds.length, 1);
-      const slotWidth = categoryBand / slotCount;
+      const clusterWidth = categoryBand * (slotCount > 1 ? this.options.layout.groupWidthRatio : 1);
+      const slotWidth = clusterWidth / slotCount;
       const cx =
         plot.x +
         group.categoryIndex * categoryBand +
@@ -664,7 +703,7 @@ export class BoxPlot {
         this.options.boxes.minWidth,
         this.options.boxes.maxWidth
       );
-      this.drawVerticalGroup(layer, group, cx, boxWidth, valueScale);
+      this.drawVerticalGroup(layer, group, cx, boxWidth, valueScale, slotWidth);
     }
     svg.append(layer);
   }
@@ -781,7 +820,8 @@ export class BoxPlot {
       if (!group.stats.count) continue;
       const seriesPosition = Math.max(visibleIds.indexOf(group.seriesId), 0);
       const slotCount = Math.max(visibleIds.length, 1);
-      const slotHeight = categoryBand / slotCount;
+      const clusterHeight = categoryBand * (slotCount > 1 ? this.options.layout.groupWidthRatio : 1);
+      const slotHeight = clusterHeight / slotCount;
       const cy =
         plot.y +
         group.categoryIndex * categoryBand +
@@ -792,12 +832,12 @@ export class BoxPlot {
         this.options.boxes.minWidth,
         this.options.boxes.maxWidth
       );
-      this.drawHorizontalGroup(layer, group, cy, boxWidth, valueScale);
+      this.drawHorizontalGroup(layer, group, cy, boxWidth, valueScale, slotHeight);
     }
     svg.append(layer);
   }
 
-  drawVerticalGroup(layer, group, cx, boxWidth, scale) {
+  drawVerticalGroup(layer, group, cx, boxWidth, scale, slotWidth) {
     const stats = group.stats;
     const color = this.colorForGroup(group);
     const colors = this.options.theme.colors;
@@ -812,6 +852,7 @@ export class BoxPlot {
 
     if (this.options.rawPoints.visible) {
       group.points.forEach((point, pointIndex) => {
+        if (this.options.outliers.visible && isStatisticalOutlier(stats, point.value)) return;
         const jitter = deterministicJitter(`${group.id}:${pointIndex}`) * boxWidth * this.options.rawPoints.jitter;
         const item = this.addInteractiveItem("raw", group, point, cx + jitter, scale(point.value));
         layer.append(
@@ -893,14 +934,22 @@ export class BoxPlot {
     );
 
     if (this.options.outliers.visible) {
+      const outlierOffsets = resolveOutlierOffsets(
+        stats.outliers,
+        scale,
+        boxWidth,
+        this.options.outliers,
+        slotWidth
+      );
+      const claimedOutlierPointIndexes = new Set();
       stats.outliers.forEach((value, outlierIndex) => {
-        const offset = spreadOffset(outlierIndex, stats.outliers.length, boxWidth);
-        const jitter = deterministicJitter(`${group.id}:out:${outlierIndex}`) * boxWidth * 0.05;
+        const offset = outlierOffsets[outlierIndex] || 0;
+        const point = resolveOutlierPoint(group, value, claimedOutlierPointIndexes, outlierIndex);
         const item = this.addInteractiveItem(
           "outlier",
           group,
-          { value, index: outlierIndex },
-          cx + offset + jitter,
+          point,
+          cx + offset,
           scale(value)
         );
         layer.append(
@@ -920,9 +969,33 @@ export class BoxPlot {
         );
       });
     }
+
+    const labelGeometry = {
+      orientation: "vertical",
+      color,
+      plot: this.dimensions.plot,
+      cx,
+      boxX,
+      boxY,
+      boxWidth,
+      boxHeight,
+      minX: boxX,
+      maxX: boxX + boxWidth,
+      minY: Math.min(upperY, lowerY, boxY),
+      maxY: Math.max(upperY, lowerY, boxY + boxHeight),
+      metricPositions: {
+        lowerWhisker: { x: cx, y: lowerY },
+        q1: { x: cx, y: q1Y },
+        median: { x: cx, y: medianY },
+        q3: { x: cx, y: q3Y },
+        upperWhisker: { x: cx, y: upperY }
+      }
+    };
+    this.drawBoxLabel(layer, group, labelGeometry);
+    this.drawBoxDataLabels(layer, group, labelGeometry);
   }
 
-  drawHorizontalGroup(layer, group, cy, boxWidth, scale) {
+  drawHorizontalGroup(layer, group, cy, boxWidth, scale, slotWidth) {
     const stats = group.stats;
     const color = this.colorForGroup(group);
     const colors = this.options.theme.colors;
@@ -937,6 +1010,7 @@ export class BoxPlot {
 
     if (this.options.rawPoints.visible) {
       group.points.forEach((point, pointIndex) => {
+        if (this.options.outliers.visible && isStatisticalOutlier(stats, point.value)) return;
         const jitter = deterministicJitter(`${group.id}:${pointIndex}`) * boxWidth * this.options.rawPoints.jitter;
         const item = this.addInteractiveItem("raw", group, point, scale(point.value), cy + jitter);
         layer.append(
@@ -1018,15 +1092,23 @@ export class BoxPlot {
     );
 
     if (this.options.outliers.visible) {
+      const outlierOffsets = resolveOutlierOffsets(
+        stats.outliers,
+        scale,
+        boxWidth,
+        this.options.outliers,
+        slotWidth
+      );
+      const claimedOutlierPointIndexes = new Set();
       stats.outliers.forEach((value, outlierIndex) => {
-        const offset = spreadOffset(outlierIndex, stats.outliers.length, boxWidth);
-        const jitter = deterministicJitter(`${group.id}:out:${outlierIndex}`) * boxWidth * 0.05;
+        const offset = outlierOffsets[outlierIndex] || 0;
+        const point = resolveOutlierPoint(group, value, claimedOutlierPointIndexes, outlierIndex);
         const item = this.addInteractiveItem(
           "outlier",
           group,
-          { value, index: outlierIndex },
+          point,
           scale(value),
-          cy + offset + jitter
+          cy + offset
         );
         layer.append(
           svgEl("circle", {
@@ -1045,6 +1127,289 @@ export class BoxPlot {
         );
       });
     }
+
+    const labelGeometry = {
+      orientation: "horizontal",
+      color,
+      plot: this.dimensions.plot,
+      cy,
+      boxX,
+      boxY,
+      boxWidth,
+      boxLength,
+      minX: Math.min(lowerX, upperX, boxX),
+      maxX: Math.max(lowerX, upperX, boxX + boxLength),
+      minY: boxY,
+      maxY: boxY + boxWidth,
+      metricPositions: {
+        lowerWhisker: { x: lowerX, y: cy },
+        q1: { x: q1X, y: cy },
+        median: { x: medianX, y: cy },
+        q3: { x: q3X, y: cy },
+        upperWhisker: { x: upperX, y: cy }
+      }
+    };
+    this.drawBoxLabel(layer, group, labelGeometry);
+    this.drawBoxDataLabels(layer, group, labelGeometry);
+  }
+
+  drawBoxLabel(layer, group, geometry) {
+    if (!this.options.boxLabels.visible) return;
+    const label = this.resolveBoxLabel(group);
+    if (!label) return;
+
+    const options = this.options.boxLabels;
+    const position = resolveBoxLabelPosition(options.position, geometry.orientation);
+    const fontSize = toNumber(options.fontSize, DEFAULT_OPTIONS.boxLabels.fontSize);
+    const offset = Math.max(0, toNumber(options.offset, DEFAULT_OPTIONS.boxLabels.offset));
+    const plot = geometry.plot;
+    const attrs = {
+      class: "cbp-box-label",
+      "data-series-id": group.seriesId,
+      "data-category-id": group.categoryId,
+      fill: options.fill || geometry.color || this.options.theme.colors.text,
+      "font-size": fontSize,
+      "font-weight": options.fontWeight
+    };
+
+    if (geometry.orientation === "vertical") {
+      const centerY = geometry.boxY + geometry.boxHeight / 2;
+      const labelY = {
+        top: clamp(geometry.minY - offset, plot.y + fontSize, plot.y + plot.height - 2),
+        bottom: clamp(geometry.maxY + offset, plot.y + fontSize, plot.y + plot.height - 2),
+        center: clamp(centerY, plot.y + fontSize, plot.y + plot.height - 2),
+        left: clamp(centerY, plot.y + fontSize, plot.y + plot.height - 2),
+        right: clamp(centerY, plot.y + fontSize, plot.y + plot.height - 2)
+      };
+      const labelX = {
+        top: geometry.cx,
+        bottom: geometry.cx,
+        center: geometry.cx,
+        left: geometry.minX - offset,
+        right: geometry.maxX + offset
+      };
+      const anchor = position === "left" ? "end" : position === "right" ? "start" : "middle";
+      layer.append(
+        svgText(label, {
+          ...attrs,
+          x: labelX[position],
+          y: labelY[position],
+          "text-anchor": anchor,
+          "dominant-baseline": position === "center" || position === "left" || position === "right" ? "middle" : "auto"
+        })
+      );
+      return;
+    }
+
+    const centerX = geometry.boxX + geometry.boxLength / 2;
+    const centerY = geometry.cy;
+    const rightFits = geometry.maxX + offset < plot.x + plot.width - fontSize;
+    const leftFits = geometry.minX - offset > plot.x + fontSize;
+    const labelX = {
+      top: centerX,
+      bottom: centerX,
+      center: centerX,
+      left: leftFits ? geometry.minX - offset : geometry.minX + offset,
+      right: rightFits ? geometry.maxX + offset : geometry.maxX - offset
+    };
+    const labelY = {
+      top: clamp(geometry.minY - offset, plot.y + fontSize, plot.y + plot.height - 2),
+      bottom: clamp(geometry.maxY + offset, plot.y + fontSize, plot.y + plot.height - 2),
+      center: centerY,
+      left: centerY,
+      right: centerY
+    };
+    const anchor =
+      position === "left"
+        ? leftFits
+          ? "end"
+          : "start"
+        : position === "right"
+          ? rightFits
+            ? "start"
+            : "end"
+          : "middle";
+    layer.append(
+      svgText(label, {
+        ...attrs,
+        x: labelX[position],
+        y: labelY[position],
+        "text-anchor": anchor,
+        "dominant-baseline": position === "top" ? "auto" : "middle"
+      })
+    );
+  }
+
+  drawBoxDataLabels(layer, group, geometry) {
+    if (!this.options.dataLabels.visible) return;
+
+    const options = this.options.dataLabels;
+    const metrics = resolveDataLabelMetrics(options.metrics);
+    if (!metrics.length) return;
+
+    const fontSize = toNumber(options.fontSize, DEFAULT_OPTIONS.dataLabels.fontSize);
+    const offset = Math.max(0, toNumber(options.offset, DEFAULT_OPTIONS.dataLabels.offset));
+    const valueFormatter =
+      geometry.orientation === "horizontal"
+        ? this.options.xAxis.tickFormat
+        : this.options.yAxis.tickFormat;
+    const labels = metrics
+      .map((metric) => {
+        const value = group.stats[metric.key];
+        const position = geometry.metricPositions?.[metric.key];
+        if (value === null || value === undefined || !position) return null;
+        const formattedValue = formatTick(value, valueFormatter);
+        const text = this.resolveDataLabel(group, metric, value, formattedValue, geometry.orientation);
+        if (!text) return null;
+        return {
+          key: metric.key,
+          label: metric.label,
+          value,
+          text,
+          x: position.x,
+          y: position.y
+        };
+      })
+      .filter(Boolean);
+
+    if (!labels.length) return;
+
+    const attrs = {
+      class: "cbp-data-label",
+      "data-series-id": group.seriesId,
+      "data-category-id": group.categoryId,
+      fill: options.fill || geometry.color || this.options.theme.colors.text,
+      "font-size": fontSize,
+      "font-weight": options.fontWeight
+    };
+    const labelGroup = svgEl("g", {
+      class: "cbp-data-labels",
+      "data-series-id": group.seriesId,
+      "data-category-id": group.categoryId
+    });
+    const plot = geometry.plot;
+
+    if (geometry.orientation === "vertical") {
+      const x = geometry.maxX + offset;
+      const placed = distributeLabelPositions(
+        labels.map((label) => ({
+          ...label,
+          target: label.y,
+          size: fontSize
+        })),
+        plot.y,
+        plot.y + plot.height,
+        2
+      );
+
+      placed.forEach((label) => {
+        labelGroup.append(
+          svgText(label.text, {
+            ...attrs,
+            "data-metric": label.key,
+            "data-value": label.value,
+            x,
+            y: label.position,
+            "text-anchor": "start",
+            "dominant-baseline": "middle"
+          })
+        );
+      });
+      layer.append(labelGroup);
+      return;
+    }
+
+    const y = clamp(geometry.maxY + offset, plot.y, plot.y + plot.height - fontSize);
+    const placed = distributeLabelPositions(
+      labels.map((label) => ({
+        ...label,
+        target: label.x,
+        size: estimateTextWidth(label.text, fontSize)
+      })),
+      plot.x,
+      plot.x + plot.width,
+      4
+    );
+
+    placed.forEach((label) => {
+      labelGroup.append(
+        svgText(label.text, {
+          ...attrs,
+          "data-metric": label.key,
+          "data-value": label.value,
+          x: label.position,
+          y,
+          "text-anchor": "middle",
+          "dominant-baseline": "hanging"
+        })
+      );
+    });
+    layer.append(labelGroup);
+  }
+
+  resolveBoxLabel(group) {
+    const labelText = this.options.boxLabels.text;
+    if (typeof labelText === "function") {
+      return String(labelText(this.createBoxLabelContext(group)) ?? "");
+    }
+    if (labelText !== null && labelText !== undefined) return String(labelText);
+
+    if (this.normalized.series.length > 1) return group.seriesLabel;
+    if (group.categoryLabel && group.categoryLabel !== "Category") return group.categoryLabel;
+    if (this.normalized.categories.length > 1) return group.categoryLabel;
+    if (group.seriesLabel && group.seriesLabel !== "Distribution") return group.seriesLabel;
+    return "";
+  }
+
+  resolveDataLabel(group, metric, value, formattedValue, orientation) {
+    const formatter = this.options.dataLabels.formatter;
+    if (typeof formatter === "function") {
+      return String(
+        formatter(this.createDataLabelContext(group, metric, value, formattedValue, orientation)) ?? ""
+      );
+    }
+    return formattedValue;
+  }
+
+  createBoxLabelContext(group) {
+    return {
+      group,
+      category: {
+        id: group.categoryId,
+        label: group.categoryLabel
+      },
+      series: {
+        id: group.seriesId,
+        label: group.seriesLabel,
+        color: this.colorForGroup(group)
+      },
+      stats: group.stats,
+      chart: this
+    };
+  }
+
+  createDataLabelContext(group, metric, value, formattedValue, orientation) {
+    return {
+      group,
+      category: {
+        id: group.categoryId,
+        label: group.categoryLabel
+      },
+      series: {
+        id: group.seriesId,
+        label: group.seriesLabel,
+        color: this.colorForGroup(group)
+      },
+      stats: group.stats,
+      metric: {
+        key: metric.key,
+        label: metric.label,
+        value
+      },
+      formattedValue,
+      orientation,
+      chart: this
+    };
   }
 
   addInteractiveItem(type, group, point, x, y) {
@@ -1275,10 +1640,17 @@ function ensureStyles() {
   pointer-events: none;
 }
 .cbp-axis-tick,
-.cbp-axis-label {
+.cbp-axis-label,
+.cbp-data-label {
   font-family: inherit;
   font-size: 11px;
   letter-spacing: 0;
+}
+.cbp-box-label,
+.cbp-data-label {
+  font-family: inherit;
+  letter-spacing: 0;
+  pointer-events: none;
 }
 .cbp-axis-label {
   font-weight: 760;
@@ -1415,9 +1787,61 @@ function resolveTarget(target) {
 
 function normalizeOptions(options) {
   const next = cloneObject(options);
+  next.mode = resolvePlotMode(next.mode, toRows(next.data));
   next.orientation = next.orientation === "horizontal" ? "horizontal" : "vertical";
   next.height = toNumber(next.height, DEFAULT_OPTIONS.height);
+  if (next.mode === "standalone") {
+    if (next.orientation === "horizontal") {
+      next.yAxis.visible = false;
+    } else {
+      next.xAxis.visible = false;
+    }
+  }
   next.style.plotPadding = expandPadding(next.style.plotPadding);
+  next.layout.groupWidthRatio = clamp(
+    toNumber(next.layout.groupWidthRatio, DEFAULT_OPTIONS.layout.groupWidthRatio),
+    0.25,
+    1
+  );
+  next.boxLabels.position = resolveBoxLabelPosition(next.boxLabels.position, next.orientation);
+  next.boxLabels.offset = Math.max(
+    0,
+    toNumber(next.boxLabels.offset, DEFAULT_OPTIONS.boxLabels.offset)
+  );
+  next.boxLabels.fontSize = Math.max(
+    8,
+    toNumber(next.boxLabels.fontSize, DEFAULT_OPTIONS.boxLabels.fontSize)
+  );
+  next.dataLabels.metrics = resolveDataLabelMetrics(next.dataLabels.metrics).map(
+    (metric) => metric.key
+  );
+  next.dataLabels.offset = Math.max(
+    0,
+    toNumber(next.dataLabels.offset, DEFAULT_OPTIONS.dataLabels.offset)
+  );
+  next.dataLabels.fontSize = Math.max(
+    8,
+    toNumber(next.dataLabels.fontSize, DEFAULT_OPTIONS.dataLabels.fontSize)
+  );
+  next.outliers.radius = Math.max(0, toNumber(next.outliers.radius, DEFAULT_OPTIONS.outliers.radius));
+  next.outliers.strokeWidth = Math.max(
+    0,
+    toNumber(next.outliers.strokeWidth, DEFAULT_OPTIONS.outliers.strokeWidth)
+  );
+  next.outliers.swarm = next.outliers.swarm !== false;
+  next.outliers.swarmPadding = Math.max(
+    0,
+    toNumber(next.outliers.swarmPadding, DEFAULT_OPTIONS.outliers.swarmPadding)
+  );
+  next.outliers.swarmWidthRatio = clamp(
+    toNumber(next.outliers.swarmWidthRatio, DEFAULT_OPTIONS.outliers.swarmWidthRatio),
+    0,
+    4
+  );
+  next.outliers.maxSwarmWidth =
+    next.outliers.maxSwarmWidth === null || next.outliers.maxSwarmWidth === undefined
+      ? null
+      : Math.max(0, toNumber(next.outliers.maxSwarmWidth, 0));
   return next;
 }
 
@@ -1425,6 +1849,14 @@ function toRows(data) {
   if (Array.isArray(data)) return data;
   if (data && typeof data === "object") return Object.values(data);
   return [];
+}
+
+function resolvePlotMode(mode, rows = []) {
+  if (mode === "standalone" || mode === "single") return "standalone";
+  if (mode === "category") return "category";
+  const hasRows = rows.length > 0;
+  const allBareValues = hasRows && rows.every((row) => Array.isArray(row) || asNumber(row) !== null);
+  return allBareValues ? "standalone" : "category";
 }
 
 function asNumber(value) {
@@ -1444,6 +1876,27 @@ function quantile(sorted, p) {
   if (lower === upper) return sorted[lower];
   const weight = index - lower;
   return sorted[lower] * (1 - weight) + sorted[upper] * weight;
+}
+
+function isStatisticalOutlier(stats, value) {
+  return (
+    Number.isFinite(stats?.lowerFence) &&
+    Number.isFinite(stats?.upperFence) &&
+    (value < stats.lowerFence || value > stats.upperFence)
+  );
+}
+
+function resolveOutlierPoint(group, value, claimedIndexes, outlierIndex) {
+  const point = group.points.find(
+    (candidate) =>
+      candidate.value === value &&
+      isStatisticalOutlier(group.stats, candidate.value) &&
+      !claimedIndexes.has(candidate.index)
+  );
+  if (!point) return { value, index: outlierIndex };
+
+  claimedIndexes.add(point.index);
+  return point;
 }
 
 function createLinearScale(domain, range) {
@@ -1552,6 +2005,147 @@ function deterministicJitter(input) {
 function spreadOffset(index, total, span) {
   if (total <= 1) return 0;
   return ((index / (total - 1)) - 0.5) * span * 0.48;
+}
+
+function resolveOutlierOffsets(values, scale, boxWidth, options, availableWidth = boxWidth) {
+  if (!options.swarm) {
+    return values.map((_, index) => spreadOffset(index, values.length, boxWidth));
+  }
+  if (values.length <= 1) return values.map(() => 0);
+
+  const radius = Math.max(0, toNumber(options.radius, DEFAULT_OPTIONS.outliers.radius));
+  const minDistance = Math.max(1, radius * 2 + toNumber(options.swarmPadding, 0));
+  const requestedSwarmWidth =
+    options.maxSwarmWidth === null || options.maxSwarmWidth === undefined
+      ? boxWidth * toNumber(options.swarmWidthRatio, DEFAULT_OPTIONS.outliers.swarmWidthRatio)
+      : toNumber(options.maxSwarmWidth, boxWidth);
+  const fittedSwarmWidth = Math.max(boxWidth, availableWidth * 0.86);
+  const swarmWidth = Math.min(requestedSwarmWidth, fittedSwarmWidth);
+  const maxOffset = Math.max(minDistance / 2, swarmWidth / 2);
+  const step = Math.max(1, minDistance * 0.72);
+  const candidates = swarmCandidates(maxOffset, step);
+  const placed = [];
+  const offsets = Array(values.length).fill(0);
+  const ordered = values
+    .map((value, index) => ({ value, index, primary: scale(value) }))
+    .sort((a, b) => a.primary - b.primary || a.index - b.index);
+
+  for (const point of ordered) {
+    const nearby = placed.filter((other) => Math.abs(point.primary - other.primary) < minDistance);
+    let offset = candidates.find((candidate) =>
+      nearby.every((other) => {
+        const primaryGap = point.primary - other.primary;
+        const crossGap = candidate - other.offset;
+        return primaryGap * primaryGap + crossGap * crossGap >= minDistance * minDistance;
+      })
+    );
+
+    if (offset === undefined) {
+      offset = bestAvailableSwarmOffset(point.primary, nearby, candidates);
+    }
+
+    offsets[point.index] = offset;
+    placed.push({ ...point, offset });
+  }
+
+  return offsets;
+}
+
+function swarmCandidates(maxOffset, step) {
+  const offsets = [0];
+  const steps = Math.max(1, Math.floor(maxOffset / step));
+  for (let index = 1; index <= steps; index += 1) {
+    const offset = Math.min(maxOffset, index * step);
+    offsets.push(-offset, offset);
+  }
+  if (offsets[offsets.length - 2] !== -maxOffset) offsets.push(-maxOffset, maxOffset);
+  return Array.from(new Set(offsets.map((offset) => Number(offset.toFixed(3)))));
+}
+
+function bestAvailableSwarmOffset(primary, nearby, candidates) {
+  let best = candidates[0] || 0;
+  let bestScore = -Infinity;
+  for (const candidate of candidates) {
+    const score = nearby.reduce((minimum, other) => {
+      const primaryGap = primary - other.primary;
+      const crossGap = candidate - other.offset;
+      return Math.min(minimum, primaryGap * primaryGap + crossGap * crossGap);
+    }, Infinity);
+    const centeredScore = score - Math.abs(candidate) * 0.01;
+    if (centeredScore > bestScore) {
+      best = candidate;
+      bestScore = centeredScore;
+    }
+  }
+  return best;
+}
+
+function resolveBoxLabelPosition(position, orientation) {
+  if (["top", "bottom", "left", "right", "center"].includes(position)) return position;
+  return orientation === "horizontal" ? "right" : "top";
+}
+
+function resolveDataLabelMetrics(metrics) {
+  const keys = Array.isArray(metrics) ? metrics : DEFAULT_OPTIONS.dataLabels.metrics;
+  return keys
+    .map((key) => DATA_LABEL_METRICS.find((metric) => metric.key === key))
+    .filter(Boolean);
+}
+
+function estimateTextWidth(text, fontSize) {
+  return Math.max(fontSize * 2.5, String(text).length * fontSize * 0.56);
+}
+
+function distributeLabelPositions(items, min, max, gap = 0) {
+  const ordered = items
+    .map((item, index) => {
+      const target = Number(item.target);
+      return {
+        ...item,
+        index,
+        size: Math.max(0, Number(item.size) || 0),
+        target: Number.isFinite(target) ? target : min,
+        position: Number.isFinite(target) ? target : min
+      };
+    })
+    .sort((a, b) => a.target - b.target || a.index - b.index);
+
+  for (let index = 0; index < ordered.length; index += 1) {
+    const item = ordered[index];
+    const lower =
+      index === 0
+        ? min + item.size / 2
+        : ordered[index - 1].position + (ordered[index - 1].size + item.size) / 2 + gap;
+    const upper = max - item.size / 2;
+    item.position = clampLabelPosition(item.target, lower, upper);
+  }
+
+  for (let index = ordered.length - 1; index >= 0; index -= 1) {
+    const item = ordered[index];
+    const lower = min + item.size / 2;
+    const upper =
+      index === ordered.length - 1
+        ? max - item.size / 2
+        : ordered[index + 1].position - (ordered[index + 1].size + item.size) / 2 - gap;
+    item.position = clampLabelPosition(item.position, lower, upper);
+  }
+
+  for (let index = 0; index < ordered.length; index += 1) {
+    const item = ordered[index];
+    const lower =
+      index === 0
+        ? min + item.size / 2
+        : ordered[index - 1].position + (ordered[index - 1].size + item.size) / 2 + gap;
+    const upper = max - item.size / 2;
+    item.position = clampLabelPosition(item.position, lower, upper);
+  }
+
+  return ordered.sort((a, b) => a.index - b.index);
+}
+
+function clampLabelPosition(value, min, max) {
+  if (min > max) return (min + max) / 2;
+  return clamp(value, min, max);
 }
 
 function localPoint(root, event) {

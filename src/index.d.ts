@@ -1,5 +1,9 @@
 export type BoxValue = number | string;
+export type BoxPlotMode = "auto" | "category" | "standalone" | "single";
 export type Orientation = "vertical" | "horizontal";
+export type BoxLabelPosition = "auto" | "top" | "bottom" | "left" | "right" | "center";
+export type BoxDataLabelMetric = "lowerWhisker" | "q1" | "median" | "q3" | "upperWhisker";
+export type BoxDataRow = Record<string, unknown> | BoxValue | BoxValue[];
 
 export type Padding = {
   top: number | string;
@@ -76,8 +80,23 @@ export type TooltipContext = {
   chart: BoxPlot;
 };
 
+export type BoxLabelContext = {
+  group: NormalizedGroup;
+  category: { id: string; label: string };
+  series: { id: string; label: string; color: string };
+  stats: BoxStats;
+  chart: BoxPlot;
+};
+
+export type BoxDataLabelContext = BoxLabelContext & {
+  metric: { key: BoxDataLabelMetric; label: string; value: number };
+  formattedValue: string;
+  orientation: Orientation;
+};
+
 export type BoxPlotOptions = {
-  data?: Array<Record<string, unknown>> | Record<string, Record<string, unknown>>;
+  mode?: BoxPlotMode;
+  data?: BoxDataRow[] | Record<string, BoxDataRow>;
   categoryKey?: string;
   seriesKey?: string | null;
   valueKey?: string;
@@ -109,6 +128,27 @@ export type BoxPlotOptions = {
     medianStrokeWidth?: number;
     whiskerStrokeWidth?: number;
   };
+  layout?: {
+    groupWidthRatio?: number;
+  };
+  boxLabels?: {
+    visible?: boolean;
+    text?: string | ((context: BoxLabelContext) => string) | null;
+    position?: BoxLabelPosition;
+    offset?: number;
+    fill?: string | null;
+    fontSize?: number;
+    fontWeight?: number | string;
+  };
+  dataLabels?: {
+    visible?: boolean;
+    metrics?: BoxDataLabelMetric[];
+    formatter?: ((context: BoxDataLabelContext) => string) | null;
+    offset?: number;
+    fill?: string | null;
+    fontSize?: number;
+    fontWeight?: number | string;
+  };
   rawPoints?: {
     visible?: boolean;
     jitter?: number;
@@ -123,6 +163,10 @@ export type BoxPlotOptions = {
     radius?: number;
     fill?: string;
     strokeWidth?: number;
+    swarm?: boolean;
+    swarmPadding?: number;
+    swarmWidthRatio?: number;
+    maxSwarmWidth?: number | null;
   };
   grid?: {
     x?: boolean;

@@ -97,7 +97,8 @@ function themeBase() {
   const theme = THEMES[activeTheme];
   return {
     style: { background: "transparent", foreground: theme.foreground },
-    theme: { colors: { ...theme.colors }, seriesColors: [...SERIES_VARS] }
+    theme: { colors: { ...theme.colors }, seriesColors: [...SERIES_VARS] },
+    dataLabels: { visible: true, fontSize: 9, offset: 6 }
   };
 }
 
@@ -157,6 +158,38 @@ function mountCharts() {
     accessibility: { label: "Grouped SLA spread by support queue and region" }
   }));
 
+  charts.labeled = createBoxPlot("#chart-labeled", merge(base, {
+    data: makeLabeledRows(),
+    categoryKey: "segment",
+    seriesKey: "plan",
+    valueKey: "score",
+    height: 300,
+    style: { plotPadding: { top: 42, right: 24, bottom: 48, left: 58 } },
+    boxLabels: { visible: true, position: "top", fontSize: 10 },
+    yAxis: { label: "Adoption", tickFormat: (value) => `${Math.round(value)}%` },
+    xAxis: { label: "Customer segment" },
+    legend: { position: "top" },
+    tooltip: {
+      render: (ctx) =>
+        `${ctx.category.label} / ${ctx.series.label}\nMedian ${Math.round(ctx.stats.median)}%`
+    },
+    accessibility: { label: "Labeled grouped adoption box plots by customer segment" }
+  }));
+
+  charts.single = createBoxPlot("#chart-single", merge(base, {
+    mode: "standalone",
+    data: makeSingleValues(),
+    height: 300,
+    style: { plotPadding: { top: 42, right: 24, bottom: 24, left: 58 } },
+    yAxis: { label: "Minutes", tickFormat: (value) => `${Math.round(value)}m` },
+    boxLabels: { visible: true, text: "Current week", position: "top" },
+    tooltip: {
+      render: (ctx) =>
+        `Current week\nMedian ${Math.round(ctx.stats.median)}m from ${ctx.stats.count} samples`
+    },
+    accessibility: { label: "Standalone current week resolution time box plot" }
+  }));
+
   charts.raw = createBoxPlot("#chart-raw", merge(base, {
     data: makeRawRows(),
     categoryKey: "release",
@@ -167,10 +200,13 @@ function mountCharts() {
     rawPoints: { visible: true, radius: 2.7, opacity: 0.48 },
     yAxis: { label: "Defects" },
     tooltip: {
-      render: (ctx) =>
-        ctx.type === "raw"
-          ? `${ctx.point.label}\n${ctx.series.label}: ${ctx.formattedValue} defects`
-          : `${ctx.category.label} / ${ctx.series.label}\nMedian ${ctx.formattedValue || hours.format(ctx.stats.median)}`
+      render: (ctx) => {
+        if (ctx.type === "raw") return `${ctx.point.label}\n${ctx.series.label}: ${ctx.formattedValue} defects`;
+        if (ctx.type === "outlier") {
+          return `${ctx.point?.label || "Outlier"}\n${ctx.series.label}: ${ctx.formattedValue} defects`;
+        }
+        return `${ctx.category.label} / ${ctx.series.label}\nMedian ${hours.format(ctx.stats.median)}`;
+      }
     },
     accessibility: { label: "Raw defect samples overlaid on release box plots" }
   }));
@@ -196,6 +232,7 @@ function mountCharts() {
     seriesKey: "tier",
     valueKey: "latency",
     height: 330,
+    outliers: { radius: 3.2, maxSwarmWidth: 46, swarmPadding: 1.2 },
     yAxis: { label: "Seconds", tickFormat: (value) => `${hours.format(value)}s` },
     xAxis: { label: "Integration channel" },
     tooltip: {
@@ -205,6 +242,24 @@ function mountCharts() {
           : `${ctx.category.label} / ${ctx.series.label}\nMedian ${hours.format(ctx.stats.median)} seconds`
     },
     accessibility: { label: "Exception monitoring box plot with outlier hover targets" }
+  }));
+
+  charts.swarm = createBoxPlot("#chart-swarm", merge(base, {
+    data: makeSwarmRows(),
+    categoryKey: "process",
+    valueKey: "duration",
+    height: 340,
+    style: { plotPadding: { top: 24, right: 28, bottom: 52, left: 58 } },
+    outliers: { radius: 2.9, maxSwarmWidth: 78, swarmPadding: 1.4 },
+    yAxis: { label: "Minutes", tickFormat: (value) => `${Math.round(value)}m` },
+    xAxis: { label: "Operational process" },
+    tooltip: {
+      render: (ctx) =>
+        ctx.type === "outlier"
+          ? `Swarmed outlier\n${ctx.category.label}: ${hours.format(ctx.value)} minutes`
+          : `${ctx.category.label}\nMedian ${hours.format(ctx.stats.median)} minutes\n${ctx.stats.outliers.length} outliers`
+    },
+    accessibility: { label: "Dense swarmed clusters of operational outliers" }
   }));
 
   charts.loading = createBoxPlot("#chart-loading", merge(base, {
@@ -249,6 +304,21 @@ function makeGroupedRows() {
   return rows;
 }
 
+function makeLabeledRows() {
+  const rows = [];
+  for (const segment of ["Starter", "Growth", "Scale"]) {
+    for (const plan of ["Trial", "Paid"]) {
+      const segmentBase = segment === "Starter" ? 64 : segment === "Growth" ? 72 : 79;
+      rows.push(...makeDistribution(segment, plan, segmentBase + (plan === "Paid" ? 5 : 0), 5.8, 22, "score", "segment"));
+    }
+  }
+  return rows;
+}
+
+function makeSingleValues() {
+  return [...Array.from({ length: 34 }, () => Number(sample(42, 11).toFixed(2))), 91];
+}
+
 function makeRawRows() {
   const rows = [];
   for (const release of ["3.8", "3.9", "4.0"]) {
@@ -286,17 +356,80 @@ function makeOutlierRows() {
     }
   }
   rows.push(
-    { channel: "EDI", tier: "Core", latency: 18.8 },
-    { channel: "Batch", tier: "Gold", latency: 24.6 },
-    { channel: "Portal", tier: "Core", latency: 13.9 }
+    ...[17.9, 18.2, 18.4, 18.7, 19.2, 22.5].map((latency) => ({
+      channel: "EDI",
+      tier: "Core",
+      latency
+    })),
+    ...[23.8, 24.1, 24.3, 24.6, 24.9, 29.4].map((latency) => ({
+      channel: "Batch",
+      tier: "Gold",
+      latency
+    })),
+    ...[13.4, 13.7, 13.9, 14.2, 14.8].map((latency) => ({
+      channel: "Portal",
+      tier: "Core",
+      latency
+    }))
   );
   return rows;
+}
+
+function makeSwarmRows() {
+  return [
+    ...makeFixedOutlierGroup(
+      "Retry queue",
+      42,
+      6,
+      56,
+      [65.8, 66.1, 66.4, 66.9, 67.2, 67.4, 69.8, 70.1, 70.4, 73.2, 78.5, 83.1]
+    ),
+    ...makeFixedOutlierGroup(
+      "Carrier sync",
+      34,
+      4.8,
+      58,
+      [11.2, 12.1, 12.4, 12.9, 13.3, 51.7, 52, 52.2, 52.6, 53.2, 56.8, 60.4]
+    ),
+    ...makeFixedOutlierGroup(
+      "Billing audit",
+      51,
+      5.4,
+      60,
+      [76, 76.2, 76.5, 77.1, 77.5, 78, 78.6, 82.4, 82.9, 88.2, 94.5]
+    ),
+    ...makeFixedOutlierGroup(
+      "Webhook drain",
+      28,
+      3.9,
+      54,
+      [43.2, 43.4, 43.8, 44.1, 44.6, 45, 45.2, 46, 47.5, 50.8, 54.2, 59.7]
+    )
+  ];
+}
+
+function makeFixedOutlierGroup(process, center, spread, count, outliers) {
+  const core = Array.from({ length: count }, (_, index) => {
+    const wave = Math.sin((index + 1) * 1.7) * 0.56 + Math.cos((index + 3) * 0.77) * 0.34;
+    return {
+      process,
+      duration: Number((center + wave * spread).toFixed(2))
+    };
+  });
+  return [
+    ...core,
+    ...outliers.map((duration, index) => ({
+      process,
+      event: `${process}-${index + 1}`,
+      duration
+    }))
+  ];
 }
 
 function makeDistribution(category, series, center, spread, count, valueKey, categoryKey) {
   return Array.from({ length: count }, () => ({
     [categoryKey]: category,
-    ...(series ? { region: series, tier: series, shift: series } : {}),
+    ...(series ? { region: series, tier: series, shift: series, plan: series } : {}),
     [valueKey]: Number(sample(center, spread).toFixed(2))
   }));
 }

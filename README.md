@@ -1,6 +1,6 @@
 # Chakra Box Plot
 
-A framework-free SVG box plot library for dashboard distributions. It handles grouped categories, quartiles, medians, IQR fences, whiskers, outliers, optional jittered raw points, responsive rendering, safe tooltips, legend toggles, keyboard exploration, and themeable chart surfaces.
+A framework-free SVG box plot library for dashboard distributions. It handles grouped categories, quartiles, medians, IQR fences, whiskers, swarmed outliers, optional jittered raw points, responsive rendering, safe tooltips, legend toggles, keyboard exploration, and themeable chart surfaces.
 
 ```js
 import { createBoxPlot, computeBoxStats } from "@chakra-box-plot/core";
@@ -15,11 +15,28 @@ const chart = createBoxPlot("#cycle-time", {
   seriesKey: "team",
   valueKey: "hours",
   yAxis: { label: "Hours" },
-  rawPoints: { visible: true }
+  layout: { groupWidthRatio: 0.64 },
+  boxLabels: { visible: true },
+  dataLabels: { visible: true },
+  rawPoints: { visible: true },
+  outliers: { swarm: true, maxSwarmWidth: 64 }
 });
 
 const stats = computeBoxStats([3, 4, 5, 8, 40]);
 console.log(stats.outliers);
+```
+
+Set `dataLabels.visible` to annotate each box with value labels for whisker min, Q1, median, Q3, and whisker max. Vertical box plots place those values on the right side of each box; horizontal box plots place them underneath.
+
+Standalone single-distribution plots can use bare numeric data and suppress the category axis:
+
+```js
+createBoxPlot("#current-week", {
+  mode: "standalone",
+  data: [18, 22, 25, 28, 31, 34, 91],
+  yAxis: { label: "Minutes" },
+  boxLabels: { visible: true, text: "Current week" }
+});
 ```
 
 ## Development
@@ -32,4 +49,4 @@ npm run build
 npm run shot
 ```
 
-The demo gallery covers category distributions, grouped series, raw jittered points, outlier hover targets, horizontal orientation, state surfaces, theme switching, keyboard exploration, and mobile responsive rendering.
+The demo gallery covers category distributions, grouped series, standalone labeled boxes, raw jittered points, dense swarmed outlier clusters, horizontal orientation, state surfaces, theme switching, keyboard exploration, and mobile responsive rendering.

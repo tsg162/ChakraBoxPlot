@@ -12,7 +12,7 @@
         <div>
           <p class="eyebrow">Chakra Box Plot</p>
           <h1>Distribution Dashboard Gallery</h1>
-          <p class="subhead">Compact SVG box plots for quartiles, whiskers, grouped categories, outliers, and raw point inspection.</p>
+          <p class="subhead">Compact SVG box plots for quartiles, whiskers, grouped categories, swarmed outlier clusters, and raw point inspection.</p>
         </div>
         <div class="demo-actions">
           <div class="theme-switch" role="radiogroup" aria-label="Color theme">
@@ -47,6 +47,22 @@
           <div id="chart-grouped" class="chart-mount"></div>
         </article>
 
+        <article class="chart-panel" data-chart-id="labeled">
+          <div class="panel-heading">
+            <h2>Labeled Segment Spread</h2>
+            <span>box labels</span>
+          </div>
+          <div id="chart-labeled" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel" data-chart-id="single">
+          <div class="panel-heading">
+            <h2>Single Distribution</h2>
+            <span>standalone mode</span>
+          </div>
+          <div id="chart-single" class="chart-mount"></div>
+        </article>
+
         <article class="chart-panel" data-chart-id="raw">
           <div class="panel-heading">
             <h2>Raw Point Overlay</h2>
@@ -66,9 +82,17 @@
         <article class="chart-panel wide" data-chart-id="outliers">
           <div class="panel-heading">
             <h2>Exception Monitoring</h2>
-            <span>outlier hover targets</span>
+            <span>clustered outliers</span>
           </div>
           <div id="chart-outliers" class="chart-mount"></div>
+        </article>
+
+        <article class="chart-panel wide" data-chart-id="swarm">
+          <div class="panel-heading">
+            <h2>Crowded Outlier Swarms</h2>
+            <span>dense clusters</span>
+          </div>
+          <div id="chart-swarm" class="chart-mount"></div>
         </article>
 
         <article class="chart-panel wide states" data-chart-id="states">
