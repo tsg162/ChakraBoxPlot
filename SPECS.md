@@ -31,7 +31,7 @@ createBoxPlot("#chart", {
 
 Rows may provide a single numeric value or an array of numeric values at `valueKey`. Internally, `normalizeData` groups values by category and optional series. Multi-series categories render as compact clusters with a wider gap between adjacent categories, and callers can enable `boxLabels` for standalone or per-series distribution labels.
 
-Callers can enable `dataLabels` to show value labels for the five key box metrics on every rendered box: whisker min, Q1, median, Q3, and whisker max. Vertical boxes render these values to the right of the box; horizontal boxes render them underneath.
+Callers can enable `dataLabels` to show value labels for the five key box metrics on every rendered box: whisker min, Q1, median, Q3, and whisker max. Vertical boxes render these values to the right of the box; horizontal boxes render them underneath. Labels fit adaptively by default, trying all five values first, then min/median/max, min/max, and median-only while shrinking from `fontSize` down to `minFontSize` when allowed.
 
 Outliers retain their exact value-axis position and can be swarmed across the perpendicular axis so dense clusters remain visible and hoverable. Callers can tune `outliers.maxSwarmWidth`, `outliers.swarmWidthRatio`, and `outliers.swarmPadding` for crowded dashboard layouts.
 

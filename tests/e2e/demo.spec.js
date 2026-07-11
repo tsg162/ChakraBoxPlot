@@ -17,26 +17,33 @@ async function captureGalleryScreenshot(page, testInfo) {
   });
 }
 
+async function expectAdaptiveDataLabels(page, chartId, boxCount) {
+  const labels = page.locator(`[data-chart-id="${chartId}"] .cbp-data-label`);
+  const labelCount = await labels.count();
+  expect(labelCount).toBeGreaterThanOrEqual(boxCount);
+  expect(labelCount).toBeLessThanOrEqual(boxCount * 5);
+}
+
 test("renders the gallery and captures a full-page artifact", async ({ page }, testInfo) => {
   await expect(page.locator('[data-chart-id="category"] .cbp-box')).toHaveCount(4);
-  await expect(page.locator('[data-chart-id="category"] .cbp-data-label')).toHaveCount(20);
+  await expectAdaptiveDataLabels(page, "category", 4);
   await expect(page.locator('[data-chart-id="grouped"] .cbp-box')).toHaveCount(9);
-  await expect(page.locator('[data-chart-id="grouped"] .cbp-data-label')).toHaveCount(45);
+  await expectAdaptiveDataLabels(page, "grouped", 9);
   await expect(page.locator('[data-chart-id="labeled"] .cbp-box-label')).toHaveCount(6);
-  await expect(page.locator('[data-chart-id="labeled"] .cbp-data-label')).toHaveCount(30);
+  await expectAdaptiveDataLabels(page, "labeled", 6);
   await expect(page.locator('[data-chart-id="single"] .cbp-box')).toHaveCount(1);
   await expect(page.locator('[data-chart-id="single"] .cbp-box-label')).toContainText("Current week");
-  await expect(page.locator('[data-chart-id="single"] .cbp-data-label')).toHaveCount(5);
+  await expectAdaptiveDataLabels(page, "single", 1);
   await expect(page.locator('[data-chart-id="single"] .cbp-category-tick')).toHaveCount(0);
   await expect(page.locator('[data-chart-id="raw"] .cbp-raw-point')).toHaveCount(106);
   await expect(page.locator('[data-chart-id="raw"] .cbp-outlier')).toHaveCount(3);
-  await expect(page.locator('[data-chart-id="raw"] .cbp-data-label')).toHaveCount(30);
+  await expectAdaptiveDataLabels(page, "raw", 6);
   await expect(page.locator('[data-chart-id="horizontal"] .cbp-box')).toHaveCount(4);
-  await expect(page.locator('[data-chart-id="horizontal"] .cbp-data-label')).toHaveCount(20);
+  await expectAdaptiveDataLabels(page, "horizontal", 4);
   expect(await page.locator('[data-chart-id="outliers"] .cbp-outlier').count()).toBeGreaterThanOrEqual(3);
-  await expect(page.locator('[data-chart-id="outliers"] .cbp-data-label')).toHaveCount(40);
+  await expectAdaptiveDataLabels(page, "outliers", 8);
   expect(await page.locator('[data-chart-id="swarm"] .cbp-outlier').count()).toBeGreaterThanOrEqual(40);
-  await expect(page.locator('[data-chart-id="swarm"] .cbp-data-label')).toHaveCount(20);
+  await expectAdaptiveDataLabels(page, "swarm", 4);
   await expect(page.locator('[data-chart-id="states"] .cbp-state')).toHaveCount(3);
 
   await captureGalleryScreenshot(page, testInfo);

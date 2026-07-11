@@ -3,6 +3,7 @@ export type BoxPlotMode = "auto" | "category" | "standalone" | "single";
 export type Orientation = "vertical" | "horizontal";
 export type BoxLabelPosition = "auto" | "top" | "bottom" | "left" | "right" | "center";
 export type BoxDataLabelMetric = "lowerWhisker" | "q1" | "median" | "q3" | "upperWhisker";
+export type BoxDataLabelFit = "auto" | "all";
 export type BoxDataRow = Record<string, unknown> | BoxValue | BoxValue[];
 
 export type Padding = {
@@ -142,11 +143,15 @@ export type BoxPlotOptions = {
   };
   dataLabels?: {
     visible?: boolean;
+    fit?: BoxDataLabelFit;
     metrics?: BoxDataLabelMetric[];
     formatter?: ((context: BoxDataLabelContext) => string) | null;
     offset?: number;
     fill?: string | null;
     fontSize?: number;
+    minFontSize?: number;
+    adaptiveFontSize?: boolean;
+    gap?: number;
     fontWeight?: number | string;
   };
   rawPoints?: {

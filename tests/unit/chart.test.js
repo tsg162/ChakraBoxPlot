@@ -167,6 +167,7 @@ describe("rendering and lifecycle", () => {
     const target = mount();
     createBoxPlot(target, {
       data: [1, 2, 3, 4, 5, 100].map((value) => ({ category: "A", value })),
+      valueScale: { domain: [0, 6] },
       dataLabels: { visible: true }
     });
 
@@ -190,6 +191,54 @@ describe("rendering and lifecycle", () => {
     ]);
     expect(labels.map((label) => label.textContent)).not.toContain("100");
     expect(labels.every((label) => Number(label.getAttribute("x")) > boxRight)).toBe(true);
+  });
+
+  it("adapts vertical data labels when the metric positions are cramped", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [48, 49, 49.2, 49.4, 50].map((value) => ({ category: "A", value })),
+      valueScale: { domain: [0, 1000] },
+      dataLabels: { visible: true }
+    });
+
+    const labels = Array.from(target.querySelectorAll(".cbp-data-label"));
+
+    expect(labels).toHaveLength(1);
+    expect(labels[0].getAttribute("data-metric")).toBe("median");
+    expect(labels[0].textContent).toBe("49.2");
+  });
+
+  it("shrinks adaptive data labels before dropping metrics", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [0, 4, 8, 12, 16].map((value) => ({ category: "A", value })),
+      valueScale: { domain: [-4, 94] },
+      dataLabels: { visible: true, fontSize: 10, minFontSize: 8 }
+    });
+
+    const labels = Array.from(target.querySelectorAll(".cbp-data-label"));
+
+    expect(labels).toHaveLength(5);
+    expect(labels.map((label) => label.getAttribute("font-size"))).toEqual([
+      "8",
+      "8",
+      "8",
+      "8",
+      "8"
+    ]);
+  });
+
+  it("supports smaller fixed data label font sizes", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [1, 2, 3, 4, 5].map((value) => ({ category: "A", value })),
+      dataLabels: { visible: true, fontSize: 6, adaptiveFontSize: false }
+    });
+
+    const labels = Array.from(target.querySelectorAll(".cbp-data-label"));
+
+    expect(labels).toHaveLength(5);
+    expect(labels.every((label) => label.getAttribute("font-size") === "6")).toBe(true);
   });
 
   it("does not duplicate outliers in the raw point overlay", () => {

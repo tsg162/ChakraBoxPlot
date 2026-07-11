@@ -17,7 +17,7 @@ const chart = createBoxPlot("#cycle-time", {
   yAxis: { label: "Hours" },
   layout: { groupWidthRatio: 0.64 },
   boxLabels: { visible: true },
-  dataLabels: { visible: true },
+  dataLabels: { visible: true, fontSize: 9, minFontSize: 6 },
   rawPoints: { visible: true },
   outliers: { swarm: true, maxSwarmWidth: 64 }
 });
@@ -26,7 +26,7 @@ const stats = computeBoxStats([3, 4, 5, 8, 40]);
 console.log(stats.outliers);
 ```
 
-Set `dataLabels.visible` to annotate each box with value labels for whisker min, Q1, median, Q3, and whisker max. Vertical box plots place those values on the right side of each box; horizontal box plots place them underneath.
+Set `dataLabels.visible` to annotate each box with value labels for whisker min, Q1, median, Q3, and whisker max. Vertical box plots place those values on the right side of each box; horizontal box plots place them underneath. By default labels adapt per box: the chart tries all five values, then min/median/max, then min/max, then median. `fontSize` sets the preferred label size, `minFontSize` allows automatic shrinking, and `fit: "all"` forces every requested metric.
 
 Standalone single-distribution plots can use bare numeric data and suppress the category axis:
 

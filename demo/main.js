@@ -98,7 +98,7 @@ function themeBase() {
   return {
     style: { background: "transparent", foreground: theme.foreground },
     theme: { colors: { ...theme.colors }, seriesColors: [...SERIES_VARS] },
-    dataLabels: { visible: true, fontSize: 9, offset: 6 }
+    dataLabels: { visible: true, fontSize: 9, minFontSize: 6, offset: 6 }
   };
 }
 

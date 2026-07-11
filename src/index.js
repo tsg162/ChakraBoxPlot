@@ -80,11 +80,15 @@ const DEFAULT_OPTIONS = {
   },
   dataLabels: {
     visible: false,
+    fit: "auto",
     metrics: DATA_LABEL_METRICS.map((metric) => metric.key),
     formatter: null,
     offset: 8,
     fill: null,
     fontSize: 10,
+    minFontSize: 7,
+    adaptiveFontSize: true,
+    gap: 2,
     fontWeight: 700
   },
   rawPoints: {
@@ -1247,7 +1251,6 @@ export class BoxPlot {
     const metrics = resolveDataLabelMetrics(options.metrics);
     if (!metrics.length) return;
 
-    const fontSize = toNumber(options.fontSize, DEFAULT_OPTIONS.dataLabels.fontSize);
     const offset = Math.max(0, toNumber(options.offset, DEFAULT_OPTIONS.dataLabels.offset));
     const valueFormatter =
       geometry.orientation === "horizontal"
@@ -1274,12 +1277,15 @@ export class BoxPlot {
 
     if (!labels.length) return;
 
+    const layout = resolveDataLabelLayout(labels, geometry, options);
+    if (!layout) return;
+
     const attrs = {
       class: "cbp-data-label",
       "data-series-id": group.seriesId,
       "data-category-id": group.categoryId,
       fill: options.fill || geometry.color || this.options.theme.colors.text,
-      "font-size": fontSize,
+      "font-size": layout.fontSize,
       "font-weight": options.fontWeight
     };
     const labelGroup = svgEl("g", {
@@ -1287,28 +1293,15 @@ export class BoxPlot {
       "data-series-id": group.seriesId,
       "data-category-id": group.categoryId
     });
-    const plot = geometry.plot;
 
     if (geometry.orientation === "vertical") {
-      const x = geometry.maxX + offset;
-      const placed = distributeLabelPositions(
-        labels.map((label) => ({
-          ...label,
-          target: label.y,
-          size: fontSize
-        })),
-        plot.y,
-        plot.y + plot.height,
-        2
-      );
-
-      placed.forEach((label) => {
+      layout.labels.forEach((label) => {
         labelGroup.append(
           svgText(label.text, {
             ...attrs,
             "data-metric": label.key,
             "data-value": label.value,
-            x,
+            x: geometry.maxX + offset,
             y: label.position,
             "text-anchor": "start",
             "dominant-baseline": "middle"
@@ -1319,26 +1312,14 @@ export class BoxPlot {
       return;
     }
 
-    const y = clamp(geometry.maxY + offset, plot.y, plot.y + plot.height - fontSize);
-    const placed = distributeLabelPositions(
-      labels.map((label) => ({
-        ...label,
-        target: label.x,
-        size: estimateTextWidth(label.text, fontSize)
-      })),
-      plot.x,
-      plot.x + plot.width,
-      4
-    );
-
-    placed.forEach((label) => {
+    layout.labels.forEach((label) => {
       labelGroup.append(
         svgText(label.text, {
           ...attrs,
           "data-metric": label.key,
           "data-value": label.value,
           x: label.position,
-          y,
+          y: layout.y,
           "text-anchor": "middle",
           "dominant-baseline": "hanging"
         })
@@ -1820,8 +1801,18 @@ function normalizeOptions(options) {
     toNumber(next.dataLabels.offset, DEFAULT_OPTIONS.dataLabels.offset)
   );
   next.dataLabels.fontSize = Math.max(
-    8,
+    4,
     toNumber(next.dataLabels.fontSize, DEFAULT_OPTIONS.dataLabels.fontSize)
+  );
+  next.dataLabels.minFontSize = Math.min(
+    next.dataLabels.fontSize,
+    Math.max(4, toNumber(next.dataLabels.minFontSize, DEFAULT_OPTIONS.dataLabels.minFontSize))
+  );
+  next.dataLabels.adaptiveFontSize = next.dataLabels.adaptiveFontSize !== false;
+  next.dataLabels.fit = next.dataLabels.fit === "all" ? "all" : "auto";
+  next.dataLabels.gap = Math.max(
+    0,
+    toNumber(next.dataLabels.gap, DEFAULT_OPTIONS.dataLabels.gap)
   );
   next.outliers.radius = Math.max(0, toNumber(next.outliers.radius, DEFAULT_OPTIONS.outliers.radius));
   next.outliers.strokeWidth = Math.max(
@@ -2090,6 +2081,152 @@ function resolveDataLabelMetrics(metrics) {
   return keys
     .map((key) => DATA_LABEL_METRICS.find((metric) => metric.key === key))
     .filter(Boolean);
+}
+
+function resolveDataLabelLayout(labels, geometry, options) {
+  const fontSizes = dataLabelFontSizes(options);
+  const gap = Math.max(0, toNumber(options.gap, DEFAULT_OPTIONS.dataLabels.gap));
+  const fit = options.fit === "all" ? "all" : "auto";
+
+  if (fit === "all") {
+    for (const fontSize of fontSizes) {
+      const placed = placeDataLabels(labels, geometry, fontSize, gap, true, options);
+      if (placed) return { ...placed, fontSize };
+    }
+    const placed = placeDataLabels(labels, geometry, fontSizes[fontSizes.length - 1], gap, false, options);
+    return placed ? { ...placed, fontSize: fontSizes[fontSizes.length - 1] } : null;
+  }
+
+  for (const tier of dataLabelFitTiers(labels)) {
+    const tierLabels = labels.filter((label) => tier.includes(label.key));
+    if (!tierLabels.length) continue;
+    for (const fontSize of fontSizes) {
+      const placed = placeDataLabels(tierLabels, geometry, fontSize, gap, true, options);
+      if (placed) return { ...placed, fontSize };
+    }
+  }
+
+  return null;
+}
+
+function dataLabelFontSizes(options) {
+  const maxFontSize = Math.max(4, toNumber(options.fontSize, DEFAULT_OPTIONS.dataLabels.fontSize));
+  const minFontSize =
+    options.adaptiveFontSize === false
+      ? maxFontSize
+      : Math.min(
+          maxFontSize,
+          Math.max(4, toNumber(options.minFontSize, DEFAULT_OPTIONS.dataLabels.minFontSize))
+        );
+  const sizes = [];
+  for (let size = maxFontSize; size >= minFontSize; size -= 1) {
+    sizes.push(Number(size.toFixed(2)));
+  }
+  if (sizes[sizes.length - 1] !== minFontSize) sizes.push(Number(minFontSize.toFixed(2)));
+  return Array.from(new Set(sizes));
+}
+
+function dataLabelFitTiers(labels) {
+  const requestedKeys = labels.map((label) => label.key);
+  const tierKeys = [
+    requestedKeys,
+    ["lowerWhisker", "median", "upperWhisker"],
+    ["lowerWhisker", "upperWhisker"],
+    ["median"]
+  ];
+  const seen = new Set();
+  return tierKeys
+    .map((tier) => tier.filter((key) => requestedKeys.includes(key)))
+    .filter((tier) => {
+      if (!tier.length) return false;
+      const id = tier.join("|");
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+}
+
+function placeDataLabels(labels, geometry, fontSize, gap, requireFit, options) {
+  return geometry.orientation === "vertical"
+    ? placeVerticalDataLabels(labels, geometry, fontSize, gap, requireFit)
+    : placeHorizontalDataLabels(labels, geometry, fontSize, gap, requireFit, options);
+}
+
+function placeVerticalDataLabels(labels, geometry, fontSize, gap, requireFit) {
+  const { plot } = geometry;
+  const min = plot.y + fontSize / 2;
+  const max = plot.y + plot.height - fontSize / 2;
+  if (requireFit && min > max) return null;
+
+  if (!requireFit) {
+    return {
+      labels: distributeLabelPositions(
+        labels.map((label) => ({
+          ...label,
+          target: label.y,
+          size: fontSize
+        })),
+        plot.y,
+        plot.y + plot.height,
+        gap
+      )
+    };
+  }
+
+  const placed = labels.map((label) => ({
+    ...label,
+    size: fontSize,
+    position: clampLabelPosition(label.y, min, max)
+  }));
+  return labelIntervalsFit(placed, gap) ? { labels: placed } : null;
+}
+
+function placeHorizontalDataLabels(labels, geometry, fontSize, gap, requireFit, options) {
+  const { plot } = geometry;
+  const offset = Math.max(0, toNumber(options.offset, DEFAULT_OPTIONS.dataLabels.offset));
+  const y = clamp(geometry.maxY + offset, plot.y, plot.y + plot.height - fontSize);
+
+  if (!requireFit) {
+    return {
+      y,
+      labels: distributeLabelPositions(
+        labels.map((label) => ({
+          ...label,
+          target: label.x,
+          size: estimateTextWidth(label.text, fontSize)
+        })),
+        plot.x,
+        plot.x + plot.width,
+        gap
+      )
+    };
+  }
+
+  const placed = [];
+  for (const label of labels) {
+    const size = estimateTextWidth(label.text, fontSize);
+    const min = plot.x + size / 2;
+    const max = plot.x + plot.width - size / 2;
+    if (min > max) return null;
+    placed.push({
+      ...label,
+      size,
+      position: clampLabelPosition(label.x, min, max)
+    });
+  }
+  return labelIntervalsFit(placed, gap) ? { labels: placed, y } : null;
+}
+
+function labelIntervalsFit(labels, gap) {
+  const ordered = [...labels].sort((a, b) => a.position - b.position);
+  for (let index = 1; index < ordered.length; index += 1) {
+    const previous = ordered[index - 1];
+    const current = ordered[index];
+    const previousEnd = previous.position + previous.size / 2;
+    const currentStart = current.position - current.size / 2;
+    if (currentStart - previousEnd < gap) return false;
+  }
+  return true;
 }
 
 function estimateTextWidth(text, fontSize) {
