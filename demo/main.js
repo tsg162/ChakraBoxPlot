@@ -190,6 +190,23 @@ function mountCharts() {
     accessibility: { label: "Standalone current week resolution time box plot" }
   }));
 
+  charts.singleHorizontal = createBoxPlot("#chart-single-horizontal", merge(base, {
+    mode: "standalone",
+    data: makeSingleLatencyValues(),
+    height: 170,
+    orientation: "horizontal",
+    style: { plotPadding: { top: 18, right: 28, bottom: 46, left: 28 } },
+    xAxis: { label: "Response time", tickFormat: (value) => `${Math.round(value)}ms` },
+    boxLabels: { visible: true, text: "Checkout API", position: "top" },
+    tooltip: {
+      render: (ctx) =>
+        ctx.type === "outlier"
+          ? `Slow response\n${Math.round(ctx.value)}ms`
+          : `Checkout API\nMedian ${Math.round(ctx.stats.median)}ms from ${ctx.stats.count} requests`
+    },
+    accessibility: { label: "Standalone horizontal checkout API response time box plot" }
+  }));
+
   charts.raw = createBoxPlot("#chart-raw", merge(base, {
     data: makeRawRows(),
     categoryKey: "release",
@@ -317,6 +334,14 @@ function makeLabeledRows() {
 
 function makeSingleValues() {
   return [...Array.from({ length: 34 }, () => Number(sample(42, 11).toFixed(2))), 91];
+}
+
+function makeSingleLatencyValues() {
+  const core = Array.from({ length: 40 }, (_, index) => {
+    const wave = Math.sin((index + 1) * 1.9) * 0.52 + Math.cos((index + 2) * 0.83) * 0.36;
+    return Number((240 + wave * 46).toFixed(1));
+  });
+  return [...core, 512, 545];
 }
 
 function makeRawRows() {

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
-  await expect(page.locator(".cbp-svg")).toHaveCount(8);
+  await expect(page.locator(".cbp-svg")).toHaveCount(9);
 });
 
 async function captureGalleryScreenshot(page, testInfo) {
@@ -35,6 +35,10 @@ test("renders the gallery and captures a full-page artifact", async ({ page }, t
   await expect(page.locator('[data-chart-id="single"] .cbp-box-label')).toContainText("Current week");
   await expectAdaptiveDataLabels(page, "single", 1);
   await expect(page.locator('[data-chart-id="single"] .cbp-category-tick')).toHaveCount(0);
+  await expect(page.locator('[data-chart-id="single-horizontal"] .cbp-box')).toHaveCount(1);
+  await expect(page.locator('[data-chart-id="single-horizontal"] .cbp-box-label')).toContainText("Checkout API");
+  await expect(page.locator('[data-chart-id="single-horizontal"] .cbp-category-tick')).toHaveCount(0);
+  await expectAdaptiveDataLabels(page, "single-horizontal", 1);
   await expect(page.locator('[data-chart-id="raw"] .cbp-raw-point')).toHaveCount(106);
   await expect(page.locator('[data-chart-id="raw"] .cbp-outlier')).toHaveCount(3);
   await expectAdaptiveDataLabels(page, "raw", 6);
@@ -82,7 +86,7 @@ test("supports theme switching and persists the choice", async ({ page }) => {
   await page.locator('.theme-option[data-theme-value="midnight"]').click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "midnight");
   expect(await panelColor()).not.toBe(lightPanel);
-  await expect(page.locator(".cbp-svg")).toHaveCount(8);
+  await expect(page.locator(".cbp-svg")).toHaveCount(9);
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "midnight");
@@ -95,7 +99,7 @@ test("renders usable responsive charts on mobile width", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 1000 });
   await page.reload();
   await expect(page.locator(".chart-grid")).toBeVisible();
-  await expect(page.locator(".cbp-svg")).toHaveCount(8);
+  await expect(page.locator(".cbp-svg")).toHaveCount(9);
   await expect(page.locator('[data-chart-id="grouped"] .cbp-box')).toHaveCount(9);
   await page.locator('[data-chart-id="outliers"] .cbp-outlier').first().hover();
   await expect(page.locator('[data-chart-id="outliers"] .cbp-tooltip')).toHaveAttribute(

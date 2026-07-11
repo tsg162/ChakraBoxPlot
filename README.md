@@ -49,4 +49,4 @@ npm run build
 npm run shot
 ```
 
-The demo gallery covers category distributions, grouped series, standalone labeled boxes, raw jittered points, dense swarmed outlier clusters, horizontal orientation, state surfaces, theme switching, keyboard exploration, and mobile responsive rendering.
+The demo gallery covers category distributions, grouped series, standalone labeled boxes in both vertical and horizontal orientation, raw jittered points, dense swarmed outlier clusters, horizontal orientation, state surfaces, theme switching, keyboard exploration, and mobile responsive rendering.

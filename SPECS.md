@@ -45,6 +45,8 @@ createBoxPlot("#chart", {
 });
 ```
 
+Standalone mode works in both orientations and keeps only the labeled value axis: vertical charts hide the x axis and keep the y axis, while `orientation: "horizontal"` hides the y axis and keeps the x axis.
+
 ## Core API
 
 - `createBoxPlot(target, options)`

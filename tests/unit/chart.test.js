@@ -163,6 +163,22 @@ describe("rendering and lifecycle", () => {
     expect(target.querySelector(".cbp-x-axis-line")).toBeNull();
   });
 
+  it("renders a horizontal standalone distribution with only a labeled value axis", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      mode: "standalone",
+      orientation: "horizontal",
+      data: [18, 22, 25, 28, 31, 34],
+      xAxis: { label: "Minutes" }
+    });
+
+    expect(target.querySelectorAll(".cbp-box")).toHaveLength(1);
+    expect(target.querySelector(".cbp-category-tick")).toBeNull();
+    expect(target.querySelector(".cbp-y-axis-line")).toBeNull();
+    expect(target.querySelector(".cbp-x-axis-line")).not.toBeNull();
+    expect(target.querySelector(".cbp-axis-label").textContent).toBe("Minutes");
+  });
+
   it("renders vertical data labels for quartiles, median, and whisker min/max", () => {
     const target = mount();
     createBoxPlot(target, {
