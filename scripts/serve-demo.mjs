@@ -28,8 +28,13 @@ const server = createServer(async (request, response) => {
     const pathname = decodeURIComponent(url.pathname);
     const safePath = pathname === "/" ? "/index.html" : pathname;
     const filePath = path.resolve(root, `.${safePath}`);
+    const relativePath = path.relative(root, filePath);
 
-    if (!filePath.startsWith(root)) {
+    if (
+      relativePath === ".." ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath)
+    ) {
       response.writeHead(403);
       response.end("Forbidden");
       return;
@@ -64,7 +69,9 @@ server.on("error", (error) => {
 });
 
 server.listen(activePort, "127.0.0.1", () => {
-  console.log(`Chakra Box Plot demo server running at http://127.0.0.1:${activePort}`);
+  const address = server.address();
+  const listeningPort = typeof address === "object" && address ? address.port : activePort;
+  console.log(`Chakra Box Plot demo server running at http://127.0.0.1:${listeningPort}`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

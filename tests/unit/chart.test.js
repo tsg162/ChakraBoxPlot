@@ -148,6 +148,54 @@ describe("rendering and lifecycle", () => {
     expect(nextCategoryGap).toBeGreaterThan(sameCategoryGap * 1.5);
   });
 
+  it("keeps grouped box and data labels inside the plot without collisions", () => {
+    const target = mount(280);
+    const rows = [];
+    for (const team of ["Trial", "Paid", "Enterprise"]) {
+      rows.push(...[20, 30, 40, 50, 60].map((value) => ({ category: "Scale", team, value })));
+    }
+
+    const chart = createBoxPlot(target, {
+      data: rows,
+      seriesKey: "team",
+      boxLabels: { visible: true, position: "top", fontSize: 10 },
+      dataLabels: { visible: true, fontSize: 8, minFontSize: 7 }
+    });
+
+    const labels = Array.from(
+      target.querySelectorAll(".cbp-box-label, .cbp-data-label")
+    ).map((label) => ({
+      text: label.textContent,
+      left: Number(label.dataset.labelLeft),
+      right: Number(label.dataset.labelRight),
+      top: Number(label.dataset.labelTop),
+      bottom: Number(label.dataset.labelBottom)
+    }));
+    const plot = chart.getState().dimensions.plot;
+
+    expect(target.querySelectorAll(".cbp-box-label")).toHaveLength(3);
+    expect(labels.length).toBeGreaterThan(3);
+    expect(
+      labels.every(
+        (label) =>
+          label.left >= plot.x - 0.01 &&
+          label.right <= plot.x + plot.width + 0.01 &&
+          label.top >= plot.y - 0.01 &&
+          label.bottom <= plot.y + plot.height + 0.01
+      )
+    ).toBe(true);
+    for (let first = 0; first < labels.length; first += 1) {
+      for (let second = first + 1; second < labels.length; second += 1) {
+        const a = labels[first];
+        const b = labels[second];
+        const overlaps =
+          Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
+          Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top);
+        expect(overlaps, `${a.text} overlaps ${b.text}`).toBe(false);
+      }
+    }
+  });
+
   it("renders optional box labels for a standalone non-axis distribution", () => {
     const target = mount();
     createBoxPlot(target, {
@@ -177,6 +225,49 @@ describe("rendering and lifecycle", () => {
     expect(target.querySelector(".cbp-y-axis-line")).toBeNull();
     expect(target.querySelector(".cbp-x-axis-line")).not.toBeNull();
     expect(target.querySelector(".cbp-axis-label").textContent).toBe("Minutes");
+  });
+
+  it("applies independent min and max bounds to the active value axis", () => {
+    const data = [10, 20, 30, 40, 50].map((value) => ({ category: "A", value }));
+    const verticalMin = createBoxPlot(mount(), {
+      data,
+      xAxis: { min: -100 },
+      yAxis: { min: 0 },
+      valueScale: { nice: false, padding: 0 }
+    });
+    const verticalMax = createBoxPlot(mount(), {
+      data,
+      yAxis: { max: 60 },
+      valueScale: { nice: false, padding: 0 }
+    });
+    const horizontal = createBoxPlot(mount(), {
+      data,
+      orientation: "horizontal",
+      xAxis: { min: 0, max: 60 },
+      yAxis: { min: -100, max: 100 },
+      valueScale: { nice: false, padding: 0 }
+    });
+
+    expect(verticalMin.resolveValueDomain()).toEqual([0, 50]);
+    expect(verticalMax.resolveValueDomain()).toEqual([10, 60]);
+    expect(horizontal.resolveValueDomain()).toEqual([0, 60]);
+  });
+
+  it("keeps automatic ticks inside a one-sided bounded domain", () => {
+    const target = mount();
+    const chart = createBoxPlot(target, {
+      data: [25, 123, 246, 370, 431].map((value) => ({ category: "A", value })),
+      yAxis: { min: 0 }
+    });
+    const plot = chart.getState().dimensions.plot;
+    const tickPositions = Array.from(target.querySelectorAll(".cbp-grid-y")).map((node) =>
+      Number(node.getAttribute("y1"))
+    );
+
+    expect(tickPositions.length).toBeGreaterThan(1);
+    expect(
+      tickPositions.every((position) => position >= plot.y && position <= plot.y + plot.height)
+    ).toBe(true);
   });
 
   it("renders vertical data labels for quartiles, median, and whisker min/max", () => {
@@ -255,6 +346,7 @@ describe("rendering and lifecycle", () => {
 
     expect(labels).toHaveLength(5);
     expect(labels.every((label) => label.getAttribute("font-size") === "6")).toBe(true);
+    expect(labels.every((label) => getComputedStyle(label).fontSize === "6px")).toBe(true);
   });
 
   it("does not duplicate outliers in the raw point overlay", () => {
@@ -322,6 +414,40 @@ describe("rendering and lifecycle", () => {
     expect(error.querySelector('.cbp-state[data-state="error"]').textContent).toContain("Failed stats");
   });
 
+  it("uses a theme-only text color for legend content", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [
+        ...[1, 2, 3].map((value) => ({ category: "A", team: "North", value })),
+        ...[4, 5, 6].map((value) => ({ category: "A", team: "South", value }))
+      ],
+      seriesKey: "team",
+      theme: { colors: { text: "#ffffff" } }
+    });
+
+    const root = target.querySelector(".cbp-root");
+    const legendItem = target.querySelector(".cbp-legend-item");
+
+    expect(root.style.color).toBe("rgb(255, 255, 255)");
+    expect(legendItem.closest(".cbp-root")).toBe(root);
+    expect(getComputedStyle(legendItem).color).toBe("inherit");
+  });
+
+  it("uses a theme-only text color for chart states", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      theme: { colors: { text: "#ffffff" } },
+      states: { loading: { enabled: true, message: "Loading themed rows" } }
+    });
+
+    const root = target.querySelector(".cbp-root");
+    const state = target.querySelector('.cbp-state[data-state="loading"]');
+
+    expect(root.style.color).toBe("rgb(255, 255, 255)");
+    expect(state.closest(".cbp-root")).toBe(root);
+    expect(getComputedStyle(state).color).toBe("inherit");
+  });
+
   it("treats string tooltip render output as text, not HTML", () => {
     const target = mount();
     createBoxPlot(target, {
@@ -343,6 +469,122 @@ describe("rendering and lifecycle", () => {
     expect(tooltip.textContent).toBe("<strong>Unsafe</strong>");
     expect(tooltip.querySelector("strong")).toBeNull();
   });
+
+  it("anchors the tooltip to the hovered mark when followCursor is false", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [1, 2, 3, 4, 5].map((value) => ({ category: "Anchored", value })),
+      tooltip: { followCursor: false }
+    });
+
+    const box = target.querySelector(".cbp-box");
+    box.dispatchEvent(
+      new MouseEvent("pointermove", {
+        bubbles: true,
+        clientX: 80,
+        clientY: 70
+      })
+    );
+    const tooltip = target.querySelector(".cbp-tooltip");
+    const firstPosition = [tooltip.style.left, tooltip.style.top];
+
+    box.dispatchEvent(
+      new MouseEvent("pointermove", {
+        bubbles: true,
+        clientX: 620,
+        clientY: 310
+      })
+    );
+
+    expect([tooltip.style.left, tooltip.style.top]).toEqual(firstPosition);
+  });
+
+  it("renders tick lines only for axes that enable them", () => {
+    const vertical = mount();
+    const horizontal = mount();
+    const data = [
+      ...[1, 2, 3].map((value) => ({ category: "A", value })),
+      ...[2, 3, 4].map((value) => ({ category: "B", value }))
+    ];
+
+    createBoxPlot(vertical, {
+      data,
+      xAxis: { tickLine: true },
+      yAxis: { tickLine: false }
+    });
+    createBoxPlot(horizontal, {
+      data,
+      orientation: "horizontal",
+      xAxis: { tickLine: true },
+      yAxis: { tickLine: true }
+    });
+
+    expect(vertical.querySelectorAll(".cbp-x-axis-tick-line")).toHaveLength(2);
+    expect(vertical.querySelectorAll(".cbp-y-axis-tick-line")).toHaveLength(0);
+    expect(horizontal.querySelectorAll(".cbp-x-axis-tick-line").length).toBeGreaterThan(0);
+    expect(horizontal.querySelectorAll(".cbp-y-axis-tick-line")).toHaveLength(2);
+  });
+
+  it("applies the documented style surface", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [1, 2, 3, 4, 5].map((value) => ({ category: "Styled", value })),
+      style: {
+        background: "#f1f5f9",
+        foreground: "#123456",
+        fontFamily: "Georgia",
+        fontSize: 15,
+        borderRadius: 9,
+        padding: { top: 1, right: 2, bottom: 3, left: 4 },
+        plotPadding: { top: 31, right: 32, bottom: 33, left: 34 }
+      },
+      theme: { colors: { text: "#ffffff" } }
+    });
+
+    const root = target.querySelector(".cbp-root");
+    const surface = target.querySelector(".cbp-surface");
+    const box = target.querySelector(".cbp-box");
+
+    expect(root.style.background).toBe("rgb(241, 245, 249)");
+    expect(root.style.color).toBe("rgb(18, 52, 86)");
+    expect(root.style.fontFamily).toBe("Georgia");
+    expect(root.style.fontSize).toBe("15px");
+    expect(root.style.borderRadius).toBe("9px");
+    expect(root.style.padding).toBe("1px 2px 3px 4px");
+    expect(surface.getAttribute("fill")).toBe("#f1f5f9");
+    expect(Number(box.getAttribute("x"))).toBeGreaterThan(34);
+  });
+
+  it.each(["top", "bottom", "left", "right"])(
+    "lays out the legend at the accepted %s position",
+    (position) => {
+      const target = mount();
+      createBoxPlot(target, {
+        data: [
+          ...[1, 2, 3].map((value) => ({ category: "A", team: "North", value })),
+          ...[4, 5, 6].map((value) => ({ category: "A", team: "South", value }))
+        ],
+        seriesKey: "team",
+        legend: { position }
+      });
+
+      const root = target.querySelector(".cbp-root");
+      const legend = target.querySelector(".cbp-legend");
+      const svg = target.querySelector(".cbp-svg");
+      const legendIndex = Array.from(root.children).indexOf(legend);
+      const svgIndex = Array.from(root.children).indexOf(svg);
+
+      expect(root.dataset.legendPosition).toBe(position);
+      expect(legend.dataset.position).toBe(position);
+      expect(legendIndex < svgIndex).toBe(position === "top" || position === "left");
+      expect(getComputedStyle(root).display).toBe(
+        position === "left" || position === "right" ? "grid" : "block"
+      );
+      expect(getComputedStyle(legend).flexDirection).toBe(
+        position === "left" || position === "right" ? "column" : "row"
+      );
+    }
+  );
 
   it("supports keyboard exploration and hover callbacks", () => {
     const target = mount();

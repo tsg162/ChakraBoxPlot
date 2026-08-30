@@ -30,7 +30,7 @@ const DEFAULT_OPTIONS = {
   orientation: "vertical",
   style: {
     background: "transparent",
-    foreground: "#172033",
+    foreground: null,
     fontFamily:
       'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
     fontSize: 12,
@@ -145,9 +145,6 @@ const DEFAULT_OPTIONS = {
     enabled: true,
     render: null,
     followCursor: true
-  },
-  hover: {
-    dimHiddenSeries: true
   },
   legend: {
     enabled: true,
@@ -454,17 +451,20 @@ export class BoxPlot {
     this.keyboardIndex = -1;
     this.hoverContext = null;
     this.visibleGroups = [];
+    this.labelBounds = [];
 
     const colors = this.options.theme.colors;
     this.root.replaceChildren();
     this.root.style.background = this.options.style.background;
-    this.root.style.color = colors.text;
+    this.root.style.color = this.options.style.foreground ?? colors.text;
     this.root.style.fontFamily = this.options.style.fontFamily;
     this.root.style.fontSize = `${toNumber(this.options.style.fontSize, 12)}px`;
     this.root.style.borderRadius = toCssSize(this.options.style.borderRadius);
+    this.root.style.padding = toCssPadding(this.options.style.padding);
     this.root.style.setProperty("--cbp-tooltip-bg", colors.tooltipBackground);
     this.root.style.setProperty("--cbp-tooltip-text", colors.tooltipText);
     this.root.style.setProperty("--cbp-tooltip-border", colors.tooltipBorder);
+    this.root.dataset.legendPosition = "none";
     this.root.setAttribute("role", "img");
     this.root.setAttribute("aria-label", this.options.accessibility.label || "Box plot");
     if (this.options.accessibility.description) {
@@ -484,10 +484,13 @@ export class BoxPlot {
       return;
     }
 
-    const legendTop = this.options.legend.position !== "bottom";
-    if (legendTop) this.renderLegend();
+    const legendPosition = this.options.legend.position;
+    const hasLegend = this.options.legend.enabled && this.normalized.series.length > 1;
+    const legendBeforeChart = legendPosition === "top" || legendPosition === "left";
+    if (hasLegend) this.root.dataset.legendPosition = legendPosition;
+    if (hasLegend && legendBeforeChart) this.renderLegend();
     this.renderSvg();
-    if (!legendTop) this.renderLegend();
+    if (hasLegend && !legendBeforeChart) this.renderLegend();
 
     this.tooltipEl = document.createElement("div");
     this.tooltipEl.className = "cbp-tooltip";
@@ -580,6 +583,7 @@ export class BoxPlot {
       this.drawVertical(svg);
     }
 
+    this.svgEl = svg;
     this.root.append(svg);
   }
 
@@ -622,6 +626,18 @@ export class BoxPlot {
             fill: colors.mutedText
           })
         );
+        if (this.options.yAxis.tickLine) {
+          axisGroup.append(
+            svgEl("line", {
+              class: "cbp-axis-tick-line cbp-y-axis-tick-line",
+              x1: plot.x - 5,
+              x2: plot.x,
+              y1: y,
+              y2: y,
+              stroke: colors.axis
+            })
+          );
+        }
       }
       if (this.options.yAxis.line) {
         axisGroup.append(
@@ -661,6 +677,18 @@ export class BoxPlot {
             fill: colors.mutedText
           })
         );
+        if (this.options.xAxis.tickLine) {
+          axisGroup.append(
+            svgEl("line", {
+              class: "cbp-axis-tick-line cbp-x-axis-tick-line",
+              x1: x,
+              x2: x,
+              y1: plot.y + plot.height,
+              y2: plot.y + plot.height + 5,
+              stroke: colors.axis
+            })
+          );
+        }
       });
       if (this.options.xAxis.line) {
         axisGroup.append(
@@ -751,6 +779,18 @@ export class BoxPlot {
             fill: colors.mutedText
           })
         );
+        if (this.options.xAxis.tickLine) {
+          axisGroup.append(
+            svgEl("line", {
+              class: "cbp-axis-tick-line cbp-x-axis-tick-line",
+              x1: x,
+              x2: x,
+              y1: plot.y + plot.height,
+              y2: plot.y + plot.height + 5,
+              stroke: colors.axis
+            })
+          );
+        }
       }
       if (this.options.xAxis.line) {
         axisGroup.append(
@@ -789,6 +829,18 @@ export class BoxPlot {
             fill: colors.mutedText
           })
         );
+        if (this.options.yAxis.tickLine) {
+          axisGroup.append(
+            svgEl("line", {
+              class: "cbp-axis-tick-line cbp-y-axis-tick-line",
+              x1: plot.x - 5,
+              x2: plot.x,
+              y1: y - 4,
+              y2: y - 4,
+              stroke: colors.axis
+            })
+          );
+        }
       });
       if (this.options.yAxis.line) {
         axisGroup.append(
@@ -1193,14 +1245,19 @@ export class BoxPlot {
         right: geometry.maxX + offset
       };
       const anchor = position === "left" ? "end" : position === "right" ? "start" : "middle";
-      layer.append(
+      this.appendCollisionAwareLabel(
+        layer,
         svgText(label, {
           ...attrs,
           x: labelX[position],
           y: labelY[position],
           "text-anchor": anchor,
-          "dominant-baseline": position === "center" || position === "left" || position === "right" ? "middle" : "auto"
-        })
+          "dominant-baseline":
+            position === "center" || position === "left" || position === "right"
+              ? "middle"
+              : "auto"
+        }),
+        geometry
       );
       return;
     }
@@ -1233,14 +1290,16 @@ export class BoxPlot {
             ? "start"
             : "end"
           : "middle";
-    layer.append(
+    this.appendCollisionAwareLabel(
+      layer,
       svgText(label, {
         ...attrs,
         x: labelX[position],
         y: labelY[position],
         "text-anchor": anchor,
         "dominant-baseline": position === "top" ? "auto" : "middle"
-      })
+      }),
+      geometry
     );
   }
 
@@ -1296,7 +1355,8 @@ export class BoxPlot {
 
     if (geometry.orientation === "vertical") {
       layout.labels.forEach((label) => {
-        labelGroup.append(
+        this.appendCollisionAwareLabel(
+          labelGroup,
           svgText(label.text, {
             ...attrs,
             "data-metric": label.key,
@@ -1305,7 +1365,8 @@ export class BoxPlot {
             y: label.position,
             "text-anchor": "start",
             "dominant-baseline": "middle"
-          })
+          }),
+          geometry
         );
       });
       layer.append(labelGroup);
@@ -1313,7 +1374,8 @@ export class BoxPlot {
     }
 
     layout.labels.forEach((label) => {
-      labelGroup.append(
+      this.appendCollisionAwareLabel(
+        labelGroup,
         svgText(label.text, {
           ...attrs,
           "data-metric": label.key,
@@ -1322,10 +1384,36 @@ export class BoxPlot {
           y: layout.y,
           "text-anchor": "middle",
           "dominant-baseline": "hanging"
-        })
+        }),
+        geometry
       );
     });
     layer.append(labelGroup);
+  }
+
+  appendCollisionAwareLabel(parent, node, geometry) {
+    const placement = placeCollisionAwareText(
+      {
+        text: node.textContent,
+        x: Number(node.getAttribute("x")),
+        y: Number(node.getAttribute("y")),
+        fontSize: Number(node.getAttribute("font-size")),
+        anchor: node.getAttribute("text-anchor") || "start",
+        baseline: node.getAttribute("dominant-baseline") || "auto"
+      },
+      geometry.orientation,
+      geometry.plot,
+      this.labelBounds
+    );
+    node.setAttribute("x", placement.x);
+    node.setAttribute("y", placement.y);
+    node.style.fontSize = `${placement.fontSize}px`;
+    node.dataset.labelLeft = placement.bounds.left.toFixed(2);
+    node.dataset.labelRight = placement.bounds.right.toFixed(2);
+    node.dataset.labelTop = placement.bounds.top.toFixed(2);
+    node.dataset.labelBottom = placement.bounds.bottom.toFixed(2);
+    this.labelBounds.push(placement.bounds);
+    parent.append(node);
   }
 
   resolveBoxLabel(group) {
@@ -1438,6 +1526,16 @@ export class BoxPlot {
       if (min !== null && max !== null && min !== max) return [Math.min(min, max), Math.max(min, max)];
     }
 
+    const valueAxis = this.options.orientation === "horizontal"
+      ? this.options.xAxis
+      : this.options.yAxis;
+    let configuredMin = asNumber(valueAxis.min);
+    let configuredMax = asNumber(valueAxis.max);
+    if (configuredMin !== null && configuredMax !== null && configuredMin >= configuredMax) {
+      configuredMin = null;
+      configuredMax = null;
+    }
+
     const sourceGroups = this.visibleGroups?.length
       ? this.visibleGroups
       : this.normalized.groups.filter((group) => group.stats.count > 0);
@@ -1450,17 +1548,28 @@ export class BoxPlot {
       min = Math.min(min, 0);
       max = Math.max(max, 0);
     }
-    if (min === max) {
+    min = configuredMin ?? min;
+    max = configuredMax ?? max;
+    if (min >= max) {
       const offset = Math.abs(min || 1) * 0.1;
-      min -= offset;
-      max += offset;
+      if (configuredMin !== null) {
+        max = min + offset;
+      } else if (configuredMax !== null) {
+        min = max - Math.abs(max || 1) * 0.1;
+      } else {
+        min -= offset;
+        max += offset;
+      }
     }
 
     const span = max - min;
     const padding = clamp(Number(this.options.valueScale.padding) || 0, 0, 0.5);
-    min -= span * padding;
-    max += span * padding;
-    return this.options.valueScale.nice ? niceDomain([min, max]) : [min, max];
+    if (configuredMin === null) min -= span * padding;
+    if (configuredMax === null) max += span * padding;
+    const resolved = this.options.valueScale.nice ? niceDomain([min, max]) : [min, max];
+    if (configuredMin !== null) resolved[0] = configuredMin;
+    if (configuredMax !== null) resolved[1] = configuredMax;
+    return resolved;
   }
 
   measureDimensions() {
@@ -1498,7 +1607,9 @@ export class BoxPlot {
     item.node = target;
     this.keyboardIndex = index;
     this.setActiveItem(index);
-    const local = localPoint(this.root, event);
+    const local = this.options.tooltip.followCursor
+      ? localPoint(this.root, event)
+      : this.resolveInteractivePoint(item);
     this.showTooltip(item.context, local);
     this.hoverContext = item.context;
     this.emit("hover", item.context);
@@ -1585,6 +1696,19 @@ export class BoxPlot {
     this.tooltipEl.style.top = `${top}px`;
   }
 
+  resolveInteractivePoint(item) {
+    const rootRect = this.root.getBoundingClientRect?.();
+    const svgRect = this.svgEl?.getBoundingClientRect?.();
+    const renderedWidth = svgRect?.width || this.dimensions?.width || 1;
+    const renderedHeight = svgRect?.height || this.dimensions?.height || 1;
+    const scaleX = renderedWidth / (this.dimensions?.width || renderedWidth);
+    const scaleY = renderedHeight / (this.dimensions?.height || renderedHeight);
+    return {
+      x: (svgRect?.left || 0) - (rootRect?.left || 0) + item.x * scaleX,
+      y: (svgRect?.top || 0) - (rootRect?.top || 0) + item.y * scaleY
+    };
+  }
+
   hideTooltip() {
     if (this.tooltipEl) this.tooltipEl.dataset.visible = "false";
   }
@@ -1606,7 +1730,20 @@ function ensureStyles() {
   position: relative;
   width: 100%;
   min-width: 0;
+  box-sizing: border-box;
   outline: none;
+}
+.cbp-root[data-legend-position="left"],
+.cbp-root[data-legend-position="right"] {
+  display: grid;
+  align-items: start;
+  column-gap: 10px;
+}
+.cbp-root[data-legend-position="left"] {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+.cbp-root[data-legend-position="right"] {
+  grid-template-columns: minmax(0, 1fr) max-content;
 }
 .cbp-root:focus-visible {
   outline: 2px solid color-mix(in srgb, currentColor 28%, transparent);
@@ -1621,8 +1758,7 @@ function ensureStyles() {
   pointer-events: none;
 }
 .cbp-axis-tick,
-.cbp-axis-label,
-.cbp-data-label {
+.cbp-axis-label {
   font-family: inherit;
   font-size: 11px;
   letter-spacing: 0;
@@ -1638,6 +1774,7 @@ function ensureStyles() {
 }
 .cbp-grid-line,
 .cbp-axis-line,
+.cbp-axis-tick-line,
 .cbp-whisker-line,
 .cbp-whisker-cap,
 .cbp-median-line {
@@ -1668,6 +1805,7 @@ function ensureStyles() {
 }
 .cbp-legend {
   display: flex;
+  flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
@@ -1675,6 +1813,12 @@ function ensureStyles() {
 }
 .cbp-legend[data-position="bottom"] {
   margin: 8px 0 0;
+}
+.cbp-legend[data-position="left"],
+.cbp-legend[data-position="right"] {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 0;
 }
 .cbp-legend-item {
   display: inline-flex;
@@ -1779,6 +1923,10 @@ function normalizeOptions(options) {
     }
   }
   next.style.plotPadding = expandPadding(next.style.plotPadding);
+  next.tooltip.followCursor = next.tooltip.followCursor !== false;
+  next.legend.position = ["top", "bottom", "left", "right"].includes(next.legend.position)
+    ? next.legend.position
+    : "top";
   next.layout.groupWidthRatio = clamp(
     toNumber(next.layout.groupWidthRatio, DEFAULT_OPTIONS.layout.groupWidthRatio),
     0.25,
@@ -1905,7 +2053,8 @@ function getTicks(domain, requested = 5) {
   const step = niceStep(span / (count - 1));
   const start = Math.ceil(min / step) * step;
   const ticks = [];
-  for (let value = start; value <= max + step * 0.5; value += step) {
+  const epsilon = Math.abs(step) * 1e-9;
+  for (let value = start; value <= max + epsilon; value += step) {
     ticks.push(roundToStep(value, step));
   }
   return ticks.length ? ticks : [min, max];
@@ -1981,6 +2130,17 @@ function toCssSize(value) {
   if (typeof value === "number") return `${value}px`;
   if (typeof value === "string") return value;
   return "0";
+}
+
+function toCssPadding(value) {
+  if (typeof value === "number" || typeof value === "string") return toCssSize(value);
+  const padding = {
+    top: toCssSize(value?.top),
+    right: toCssSize(value?.right),
+    bottom: toCssSize(value?.bottom),
+    left: toCssSize(value?.left)
+  };
+  return `${padding.top} ${padding.right} ${padding.bottom} ${padding.left}`;
 }
 
 function deterministicJitter(input) {
@@ -2231,6 +2391,93 @@ function labelIntervalsFit(labels, gap) {
 
 function estimateTextWidth(text, fontSize) {
   return Math.max(fontSize * 2.5, String(text).length * fontSize * 0.56);
+}
+
+function placeCollisionAwareText(label, orientation, plot, occupiedBounds, gap = 2) {
+  const fontSize = Math.max(1, toNumber(label.fontSize, 11));
+  const base = fitTextInsidePlot(
+    {
+      ...label,
+      fontSize,
+      x: Number.isFinite(label.x) ? label.x : plot.x,
+      y: Number.isFinite(label.y) ? label.y : plot.y + fontSize
+    },
+    plot
+  );
+  const step = fontSize * 1.25 + gap;
+  const span = orientation === "vertical" ? plot.height : plot.width;
+  const steps = Math.max(1, Math.ceil(span / step));
+  const offsets = [0];
+  for (let index = 1; index <= steps; index += 1) {
+    offsets.push(-index * step, index * step);
+  }
+
+  let best = null;
+  for (const offset of offsets) {
+    const candidate = fitTextInsidePlot(
+      {
+        ...base,
+        x: base.x + (orientation === "horizontal" ? offset : 0),
+        y: base.y + (orientation === "vertical" ? offset : 0)
+      },
+      plot
+    );
+    const overlaps = occupiedBounds.filter((bounds) =>
+      labelBoundsOverlap(candidate.bounds, bounds, gap)
+    );
+    if (!overlaps.length) return candidate;
+
+    const overlapArea = overlaps.reduce(
+      (total, bounds) => total + labelBoundsOverlapArea(candidate.bounds, bounds),
+      0
+    );
+    if (!best || overlapArea < best.overlapArea) {
+      best = { ...candidate, overlapArea };
+    }
+  }
+  return best || base;
+}
+
+function fitTextInsidePlot(label, plot) {
+  let x = label.x;
+  let y = label.y;
+  let bounds = estimateSvgTextBounds({ ...label, x, y });
+
+  if (bounds.left < plot.x) x += plot.x - bounds.left;
+  if (bounds.right > plot.x + plot.width) x -= bounds.right - (plot.x + plot.width);
+  if (bounds.top < plot.y) y += plot.y - bounds.top;
+  if (bounds.bottom > plot.y + plot.height) y -= bounds.bottom - (plot.y + plot.height);
+
+  bounds = estimateSvgTextBounds({ ...label, x, y });
+  return { ...label, x, y, bounds };
+}
+
+function estimateSvgTextBounds({ text, x, y, fontSize, anchor, baseline }) {
+  const width = estimateTextWidth(text, fontSize);
+  const height = fontSize * 1.2;
+  const left = anchor === "middle" ? x - width / 2 : anchor === "end" ? x - width : x;
+  const top = baseline === "middle" ? y - height / 2 : baseline === "hanging" ? y : y - fontSize;
+  return {
+    left,
+    right: left + width,
+    top,
+    bottom: top + height
+  };
+}
+
+function labelBoundsOverlap(first, second, gap = 0) {
+  return !(
+    first.right + gap <= second.left ||
+    second.right + gap <= first.left ||
+    first.bottom + gap <= second.top ||
+    second.bottom + gap <= first.top
+  );
+}
+
+function labelBoundsOverlapArea(first, second) {
+  const width = Math.max(0, Math.min(first.right, second.right) - Math.max(first.left, second.left));
+  const height = Math.max(0, Math.min(first.bottom, second.bottom) - Math.max(first.top, second.top));
+  return width * height;
 }
 
 function distributeLabelPositions(items, min, max, gap = 0) {

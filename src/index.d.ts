@@ -62,6 +62,8 @@ export type NormalizedBoxData = {
 export type AxisOptions = {
   visible?: boolean;
   label?: string;
+  min?: BoxValue;
+  max?: BoxValue;
   ticks?: number | number[];
   line?: boolean;
   tickLine?: boolean;
@@ -192,9 +194,6 @@ export type BoxPlotOptions = {
     enabled?: boolean;
     render?: (context: TooltipContext) => string | HTMLElement | SVGElement | DocumentFragment;
     followCursor?: boolean;
-  };
-  hover?: {
-    dimHiddenSeries?: boolean;
   };
   legend?: {
     enabled?: boolean;

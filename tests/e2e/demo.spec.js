@@ -24,12 +24,39 @@ async function expectAdaptiveDataLabels(page, chartId, boxCount) {
   expect(labelCount).toBeLessThanOrEqual(boxCount * 5);
 }
 
+async function expectLabelsDoNotOverlap(page, chartId) {
+  const overlaps = await page
+    .locator(`[data-chart-id="${chartId}"] .cbp-box-label, [data-chart-id="${chartId}"] .cbp-data-label`)
+    .evaluateAll((labels) => {
+      const bounds = labels.map((label) => ({
+        text: label.textContent,
+        rect: label.getBoundingClientRect()
+      }));
+      const collisions = [];
+      for (let first = 0; first < bounds.length; first += 1) {
+        for (let second = first + 1; second < bounds.length; second += 1) {
+          const a = bounds[first];
+          const b = bounds[second];
+          if (
+            Math.min(a.rect.right, b.rect.right) > Math.max(a.rect.left, b.rect.left) &&
+            Math.min(a.rect.bottom, b.rect.bottom) > Math.max(a.rect.top, b.rect.top)
+          ) {
+            collisions.push(`${a.text} / ${b.text}`);
+          }
+        }
+      }
+      return collisions;
+    });
+  expect(overlaps).toEqual([]);
+}
+
 test("renders the gallery and captures a full-page artifact", async ({ page }, testInfo) => {
   await expect(page.locator('[data-chart-id="category"] .cbp-box')).toHaveCount(4);
   await expectAdaptiveDataLabels(page, "category", 4);
   await expect(page.locator('[data-chart-id="grouped"] .cbp-box')).toHaveCount(9);
   await expectAdaptiveDataLabels(page, "grouped", 9);
   await expect(page.locator('[data-chart-id="labeled"] .cbp-box-label')).toHaveCount(6);
+  await expectLabelsDoNotOverlap(page, "labeled");
   await expectAdaptiveDataLabels(page, "labeled", 6);
   await expect(page.locator('[data-chart-id="single"] .cbp-box')).toHaveCount(1);
   await expect(page.locator('[data-chart-id="single"] .cbp-box-label')).toContainText("Current week");
@@ -95,12 +122,60 @@ test("supports theme switching and persists the choice", async ({ page }) => {
   await expect(page.locator("html")).toHaveAttribute("data-theme", "copper");
 });
 
+test("uses theme text colors unless foreground is explicitly overridden", async ({ page }) => {
+  const colors = await page.evaluate(async () => {
+    const { createBoxPlot } = await import("/src/index.js");
+    const mount = () => {
+      const element = document.createElement("div");
+      element.style.width = "500px";
+      document.body.append(element);
+      return element;
+    };
+
+    const legendTarget = mount();
+    createBoxPlot(legendTarget, {
+      data: [
+        ...[1, 2, 3].map((value) => ({ category: "A", team: "North", value })),
+        ...[4, 5, 6].map((value) => ({ category: "A", team: "South", value }))
+      ],
+      seriesKey: "team",
+      theme: { colors: { text: "#ffffff" } }
+    });
+
+    const stateTarget = mount();
+    createBoxPlot(stateTarget, {
+      theme: { colors: { text: "#ffffff" } },
+      states: { loading: { enabled: true, message: "Loading themed rows" } }
+    });
+
+    const overrideTarget = mount();
+    createBoxPlot(overrideTarget, {
+      data: [1, 2, 3, 4, 5],
+      style: { foreground: "#123456" },
+      theme: { colors: { text: "#ffffff" } }
+    });
+
+    return {
+      legend: getComputedStyle(legendTarget.querySelector(".cbp-legend-item")).color,
+      state: getComputedStyle(stateTarget.querySelector(".cbp-state")).color,
+      override: getComputedStyle(overrideTarget.querySelector(".cbp-root")).color
+    };
+  });
+
+  expect(colors).toEqual({
+    legend: "rgb(255, 255, 255)",
+    state: "rgb(255, 255, 255)",
+    override: "rgb(18, 52, 86)"
+  });
+});
+
 test("renders usable responsive charts on mobile width", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 1000 });
   await page.reload();
   await expect(page.locator(".chart-grid")).toBeVisible();
   await expect(page.locator(".cbp-svg")).toHaveCount(9);
   await expect(page.locator('[data-chart-id="grouped"] .cbp-box')).toHaveCount(9);
+  await expectLabelsDoNotOverlap(page, "labeled");
   await page.locator('[data-chart-id="outliers"] .cbp-outlier').first().hover();
   await expect(page.locator('[data-chart-id="outliers"] .cbp-tooltip')).toHaveAttribute(
     "data-visible",

@@ -22,8 +22,11 @@
   "scripts": {
     "dev": "node scripts/serve-demo.mjs 5177",
     "build": "vite build",
-    "test": "npm run test:unit && npm run test:e2e",
+    "prepack": "npm run build",
+    "test": "npm run test:unit && npm run test:server && npm run test:package && npm run test:e2e",
     "test:unit": "vitest run",
+    "test:server": "node --test tests/server.test.mjs",
+    "test:package": "node tests/package-smoke.mjs",
     "test:e2e": "playwright test",
     "preview": "node scripts/serve-demo.mjs 5177",
     "shot": "node scripts/shot.mjs"
