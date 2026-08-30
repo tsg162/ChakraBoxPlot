@@ -85,9 +85,52 @@ test("shows safe tooltips for boxes and outliers", async ({ page }) => {
   const tooltip = page.locator('[data-chart-id="grouped"] .cbp-tooltip');
   await expect(tooltip).toHaveAttribute("data-visible", "true");
   await expect(tooltip).toContainText(/Priority|Median|Whiskers/);
+  await expect(tooltip.locator(".cbp-tt-spark-area")).toHaveCount(1);
+  await expect(tooltip).toContainText("KDE bandwidth");
+  await expect(tooltip.locator(".cbp-tt-probe")).toHaveAttribute("data-active", "true");
+  await expect(tooltip).toContainText(/percentile.*below.*above/);
+
+  const boxBounds = await page.locator('[data-chart-id="grouped"] .cbp-box').first().boundingBox();
+  await page.mouse.move(boxBounds.x + boxBounds.width / 2, boxBounds.y + 2);
+  const firstReading = await tooltip.locator(".cbp-tt-probe-value").textContent();
+  await page.mouse.move(
+    boxBounds.x + boxBounds.width / 2,
+    boxBounds.y + boxBounds.height - 2
+  );
+  await expect
+    .poll(async () => tooltip.locator(".cbp-tt-probe-value").textContent())
+    .not.toBe(firstReading);
 
   await page.locator('[data-chart-id="outliers"] .cbp-outlier').first().hover();
   await expect(page.locator('[data-chart-id="outliers"] .cbp-tooltip')).toContainText("Outlier");
+});
+
+test("tracks horizontal pointer position through the value axis", async ({ page }) => {
+  await page.evaluate(async () => {
+    const { createBoxPlot } = await import("/src/index.js");
+    const target = document.createElement("div");
+    target.id = "horizontal-probe-test";
+    target.style.width = "min(680px, 100%)";
+    document.body.append(target);
+    createBoxPlot(target, {
+      data: [0, 2, 4, 6, 8, 10],
+      orientation: "horizontal",
+      height: 180,
+      valueScale: { domain: [0, 10] }
+    });
+  });
+
+  const box = page.locator("#horizontal-probe-test .cbp-box");
+  await box.scrollIntoViewIfNeeded();
+  const bounds = await box.boundingBox();
+  await page.mouse.move(bounds.x + 2, bounds.y + bounds.height / 2);
+  const tooltip = page.locator("#horizontal-probe-test .cbp-tooltip");
+  await expect(tooltip.locator(".cbp-tt-probe")).toHaveAttribute("data-active", "true");
+  const firstReading = await tooltip.locator(".cbp-tt-probe-value").textContent();
+  await page.mouse.move(bounds.x + bounds.width - 2, bounds.y + bounds.height / 2);
+  await expect
+    .poll(async () => tooltip.locator(".cbp-tt-probe-value").textContent())
+    .not.toBe(firstReading);
 });
 
 test("toggles legend series and keeps keyboard exploration working", async ({ page }) => {

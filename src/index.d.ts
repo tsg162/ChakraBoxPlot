@@ -4,6 +4,7 @@ export type Orientation = "vertical" | "horizontal";
 export type BoxLabelPosition = "auto" | "top" | "bottom" | "left" | "right" | "center";
 export type BoxDataLabelMetric = "lowerWhisker" | "q1" | "median" | "q3" | "upperWhisker";
 export type BoxDataLabelFit = "auto" | "all";
+export type DensityBandwidth = "auto" | number;
 export type BoxDataRow = Record<string, unknown> | BoxValue | BoxValue[];
 
 export type Padding = {
@@ -30,6 +31,19 @@ export type BoxStats = {
   values: number[];
 };
 
+export type DensityPoint = {
+  value: number;
+  density: number;
+};
+
+export type DensityResult = {
+  count: number;
+  bandwidth: number | null;
+  domain: [number, number];
+  points: DensityPoint[];
+  maxDensity: number;
+};
+
 export type NormalizedPoint = {
   value: number;
   index: number;
@@ -51,6 +65,7 @@ export type NormalizedGroup = {
   points: NormalizedPoint[];
   rawRows: unknown[];
   stats: BoxStats;
+  density: DensityResult;
 };
 
 export type NormalizedBoxData = {
@@ -71,6 +86,19 @@ export type AxisOptions = {
   tickFormat?: (value: unknown) => string;
 };
 
+export type ProbeInfo = {
+  /** Data value under the pointer along the active value axis. */
+  value: number;
+  /** Interpolated kernel density estimate at `value`. */
+  density: number;
+  /** Empirical mid-rank percentile of `value` within the group, from 0 to 100. */
+  percentile: number;
+  countBelow: number;
+  countAbove: number;
+  /** The sample closest in value to the probe, including its source metadata. */
+  nearestPoint: NormalizedPoint | null;
+};
+
 export type TooltipContext = {
   type: "box" | "outlier" | "raw";
   group: NormalizedGroup;
@@ -78,8 +106,11 @@ export type TooltipContext = {
   category: { id: string; label: string };
   series: { id: string; label: string; color: string };
   stats: BoxStats;
+  density: DensityResult;
   value: number | null;
   formattedValue: string;
+  /** Present while pointer or keyboard interaction probes the distribution. */
+  probe?: ProbeInfo | null;
   chart: BoxPlot;
 };
 
@@ -121,6 +152,12 @@ export type BoxPlotOptions = {
   };
   stats?: {
     iqrMultiplier?: number;
+  };
+  density?: {
+    bandwidth?: DensityBandwidth;
+    trim?: boolean;
+    samples?: number;
+    extent?: number;
   };
   boxes?: {
     widthRatio?: number;
@@ -194,6 +231,12 @@ export type BoxPlotOptions = {
     enabled?: boolean;
     render?: (context: TooltipContext) => string | HTMLElement | SVGElement | DocumentFragment;
     followCursor?: boolean;
+    /** Shows a KDE sparkline in the built-in tooltip. Ignored by custom renderers. */
+    distribution?: boolean;
+  };
+  probe?: {
+    /** Enables value-axis probing and live density-tooltip details. */
+    enabled?: boolean;
   };
   legend?: {
     enabled?: boolean;
@@ -243,4 +286,13 @@ export class BoxPlot {
 
 export function createBoxPlot(target: string | HTMLElement, options?: BoxPlotOptions): BoxPlot;
 export function computeBoxStats(values?: BoxValue[], options?: { iqrMultiplier?: number }): BoxStats;
+export function computeDensity(
+  values?: BoxValue[],
+  options?: {
+    bandwidth?: DensityBandwidth;
+    trim?: boolean;
+    samples?: number;
+    extent?: number;
+  }
+): DensityResult;
 export function normalizeData(options?: BoxPlotOptions): NormalizedBoxData;

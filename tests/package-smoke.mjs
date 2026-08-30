@@ -57,7 +57,13 @@ try {
     { cwd: consumerRoot }
   );
 
-  const publicExports = ["BoxPlot", "computeBoxStats", "createBoxPlot", "normalizeData"];
+  const publicExports = [
+    "BoxPlot",
+    "computeBoxStats",
+    "computeDensity",
+    "createBoxPlot",
+    "normalizeData"
+  ];
   const importOutput = await run(
     process.execPath,
     [

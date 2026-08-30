@@ -1,4 +1,5 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
+const SQRT_TWO_PI = Math.sqrt(2 * Math.PI);
 
 const DEFAULT_COLORS = [
   "#2563eb",
@@ -56,6 +57,12 @@ const DEFAULT_OPTIONS = {
   },
   stats: {
     iqrMultiplier: 1.5
+  },
+  density: {
+    bandwidth: "auto",
+    trim: true,
+    samples: 64,
+    extent: 3
   },
   boxes: {
     widthRatio: 0.58,
@@ -144,7 +151,11 @@ const DEFAULT_OPTIONS = {
   tooltip: {
     enabled: true,
     render: null,
-    followCursor: true
+    followCursor: true,
+    distribution: true
+  },
+  probe: {
+    enabled: true
   },
   legend: {
     enabled: true,
@@ -222,6 +233,74 @@ export function computeBoxStats(values = [], options = {}) {
     outliers,
     inliers,
     values: sorted
+  };
+}
+
+export function computeDensity(values = [], options = {}) {
+  const sorted = values
+    .map(asNumber)
+    .filter((value) => value !== null)
+    .sort((a, b) => a - b);
+
+  if (!sorted.length) {
+    return {
+      count: 0,
+      bandwidth: null,
+      domain: [0, 1],
+      points: [],
+      maxDensity: 0
+    };
+  }
+
+  const requestedBandwidth = Number(options.bandwidth);
+  const bandwidth =
+    options.bandwidth !== "auto" &&
+    options.bandwidth !== null &&
+    options.bandwidth !== undefined &&
+    Number.isFinite(requestedBandwidth) &&
+    requestedBandwidth > 0
+      ? requestedBandwidth
+      : automaticBandwidth(sorted);
+  const sampleCount = clampInteger(options.samples, 16, 512, DEFAULT_OPTIONS.density.samples);
+  const extent = clamp(toNumber(options.extent, DEFAULT_OPTIONS.density.extent), 0, 8);
+  const trim = options.trim !== false;
+  let minimum = sorted[0];
+  let maximum = sorted[sorted.length - 1];
+
+  if (minimum === maximum) {
+    const zeroSpanExtent = trim ? 3 : extent;
+    minimum -= bandwidth * zeroSpanExtent;
+    maximum += bandwidth * zeroSpanExtent;
+  } else if (!trim) {
+    minimum -= bandwidth * extent;
+    maximum += bandwidth * extent;
+  }
+
+  const span = maximum - minimum;
+  const points = Array.from({ length: sampleCount }, (_, index) => {
+    const value = minimum + (span * index) / (sampleCount - 1);
+    let kernelSum = 0;
+    for (const sample of sorted) {
+      const u = (value - sample) / bandwidth;
+      kernelSum += Math.exp(-(u * u) / 2) / SQRT_TWO_PI;
+    }
+    const density = kernelSum / (sorted.length * bandwidth);
+    return {
+      value: finiteNumber(value),
+      density: finiteNonNegative(density)
+    };
+  });
+  const maxDensity = points.reduce(
+    (maximumDensity, point) => Math.max(maximumDensity, point.density),
+    0
+  );
+
+  return {
+    count: sorted.length,
+    bandwidth,
+    domain: [finiteNumber(minimum), finiteNumber(maximum)],
+    points,
+    maxDensity: finiteNonNegative(maxDensity)
   };
 }
 
@@ -315,9 +394,11 @@ export function normalizeData(options = {}) {
   }
 
   const statsOptions = options.stats || {};
+  const densityOptions = options.density || {};
   const normalizedGroups = Array.from(groups.values()).map((group) => ({
     ...group,
-    stats: computeBoxStats(group.values, statsOptions)
+    stats: computeBoxStats(group.values, statsOptions),
+    density: computeDensity(group.values, densityOptions)
   }));
 
   return {
@@ -342,6 +423,9 @@ export class BoxPlot {
     this.interactiveItems = [];
     this.keyboardIndex = -1;
     this.hoverContext = null;
+    this.tooltipRenderedContext = null;
+    this.tooltipRefs = null;
+    this.activeProbe = null;
     this.dimensions = null;
     this.normalized = { categories: [], series: [], groups: [] };
     this.destroyed = false;
@@ -450,6 +534,9 @@ export class BoxPlot {
     this.interactiveItems = [];
     this.keyboardIndex = -1;
     this.hoverContext = null;
+    this.tooltipRenderedContext = null;
+    this.tooltipRefs = null;
+    this.activeProbe = null;
     this.visibleGroups = [];
     this.labelBounds = [];
 
@@ -596,6 +683,7 @@ export class BoxPlot {
     const categoryBand = plot.width / categoryCount;
     const valueDomain = this.resolveValueDomain();
     const valueScale = createLinearScale(valueDomain, [plot.y + plot.height, plot.y]);
+    this.valueScale = valueScale;
     const valueTicks = getTicks(valueDomain, this.options.yAxis.ticks);
 
     const axisGroup = svgEl("g", { class: "cbp-axis-layer" });
@@ -749,6 +837,7 @@ export class BoxPlot {
     const categoryBand = plot.height / categoryCount;
     const valueDomain = this.resolveValueDomain();
     const valueScale = createLinearScale(valueDomain, [plot.x, plot.x + plot.width]);
+    this.valueScale = valueScale;
     const valueTicks = getTicks(valueDomain, this.options.xAxis.ticks);
 
     const axisGroup = svgEl("g", { class: "cbp-axis-layer" });
@@ -1512,6 +1601,7 @@ export class BoxPlot {
         color: this.colorForGroup(group)
       },
       stats: group.stats,
+      density: group.density,
       value,
       formattedValue: value === null ? "" : formatNumber(value),
       chart: this
@@ -1598,6 +1688,49 @@ export class BoxPlot {
     return colors[(index >= 0 ? index : fallbackIndex) % colors.length];
   }
 
+  createProbeInfo(group, rawValue) {
+    const [minimum, maximum] = group.density.domain;
+    const value = clamp(rawValue, minimum, maximum);
+    const sorted = group.stats.values;
+    const below = lowerBound(sorted, value);
+    const above = sorted.length - upperBound(sorted, value);
+    const equal = sorted.length - above - below;
+    const percentile = sorted.length ? ((below + equal / 2) / sorted.length) * 100 : 0;
+    let nearestPoint = null;
+    let nearestDistance = Infinity;
+    for (const point of group.points) {
+      const distance = Math.abs(point.value - value);
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestPoint = point;
+      }
+    }
+    return {
+      value,
+      density: interpolateDensity(group.density, value),
+      percentile,
+      countBelow: below,
+      countAbove: above,
+      nearestPoint
+    };
+  }
+
+  probeValueFromEvent(event) {
+    if (!this.valueScale || !this.dimensions) return null;
+    const svgRect = this.svgEl?.getBoundingClientRect?.();
+    const plot = this.dimensions.plot;
+    const renderedWidth = svgRect?.width || this.dimensions.width;
+    const renderedHeight = svgRect?.height || this.dimensions.height;
+    const scaleX = renderedWidth / this.dimensions.width || 1;
+    const scaleY = renderedHeight / this.dimensions.height || 1;
+    if (this.options.orientation === "horizontal") {
+      const x = (event.clientX - (svgRect?.left || 0)) / scaleX;
+      return this.valueScale.invert(clamp(x, plot.x, plot.x + plot.width));
+    }
+    const y = (event.clientY - (svgRect?.top || 0)) / scaleY;
+    return this.valueScale.invert(clamp(y, plot.y, plot.y + plot.height));
+  }
+
   handlePointerMove(event) {
     const target = event.target.closest?.(".cbp-interactive");
     if (!target || !this.root.contains(target)) return;
@@ -1607,18 +1740,17 @@ export class BoxPlot {
     item.node = target;
     this.keyboardIndex = index;
     this.setActiveItem(index);
+    const probeValue = this.options.probe.enabled ? this.probeValueFromEvent(event) : null;
     const local = this.options.tooltip.followCursor
       ? localPoint(this.root, event)
       : this.resolveInteractivePoint(item);
-    this.showTooltip(item.context, local);
-    this.hoverContext = item.context;
-    this.emit("hover", item.context);
-    this.options.onHover?.(item.context, this.getState());
+    this.activateItem(item, local, probeValue);
   }
 
   handlePointerLeave() {
     this.hideTooltip();
     this.setActiveItem(-1);
+    this.activeProbe = null;
     this.hoverContext = null;
   }
 
@@ -1643,10 +1775,10 @@ export class BoxPlot {
 
     const item = this.interactiveItems[this.keyboardIndex];
     this.setActiveItem(this.keyboardIndex);
-    this.showTooltip(item.context, { x: item.x + 14, y: item.y + 8 });
-    this.hoverContext = item.context;
-    this.emit("hover", item.context);
-    this.options.onHover?.(item.context, this.getState());
+    const probeValue = this.options.probe.enabled
+      ? item.value ?? item.group.stats.median
+      : null;
+    this.activateItem(item, { x: item.x + 14, y: item.y + 8 }, probeValue);
   }
 
   handleClick(event) {
@@ -1675,25 +1807,289 @@ export class BoxPlot {
     node?.classList.add("cbp-active");
   }
 
+  activateItem(item, point, probeValue = null) {
+    let context = item.context;
+    if (probeValue !== null && this.options.probe.enabled) {
+      const probe = this.createProbeInfo(item.group, probeValue);
+      context = { ...item.context, probe };
+      this.activeProbe = { itemIndex: item.index, value: probeValue, context };
+    } else {
+      this.activeProbe = null;
+    }
+    this.showTooltip(context, point);
+    this.hoverContext = context;
+    this.emit("hover", context);
+    this.options.onHover?.(context, this.getState());
+  }
+
   showTooltip(context, point) {
     if (!this.options.tooltip.enabled || !this.tooltipEl) return;
-    const content = this.options.tooltip.render
-      ? this.options.tooltip.render(context)
-      : defaultTooltipContent(context);
-
-    this.tooltipEl.replaceChildren();
-    if (isNode(content)) {
-      this.tooltipEl.append(content);
+    if (typeof this.options.tooltip.render === "function") {
+      const content = this.options.tooltip.render(context);
+      this.tooltipEl.replaceChildren();
+      if (isNode(content)) {
+        this.tooltipEl.append(content);
+      } else {
+        this.tooltipEl.textContent = String(content ?? "");
+      }
+      this.tooltipRenderedContext = null;
+      this.tooltipRefs = null;
     } else {
-      this.tooltipEl.textContent = String(content ?? "");
+      const base = context.group
+        ? `${context.group.id}::${context.type}::${context.point?.index ?? "box"}`
+        : null;
+      if (this.tooltipRenderedContext !== base || !this.tooltipRefs) {
+        const { node, refs } = this.buildDefaultTooltip(context);
+        this.tooltipEl.replaceChildren(node);
+        this.tooltipRenderedContext = base;
+        this.tooltipRefs = refs;
+      }
+      this.updateTooltipProbe(context);
     }
 
     this.tooltipEl.dataset.visible = "true";
-    const width = this.dimensions?.width || this.root.clientWidth || 640;
-    const left = clamp(point.x + 12, 8, Math.max(8, width - 210));
-    const top = clamp(point.y + 10, 8, Math.max(8, (this.dimensions?.height || 320) - 70));
+    const width = this.root.clientWidth || this.dimensions?.width || 640;
+    const height = this.root.clientHeight || this.dimensions?.height || 320;
+    const tooltipWidth = this.tooltipEl.offsetWidth || 248;
+    const tooltipHeight = this.tooltipEl.offsetHeight || 170;
+    let left = point.x + 12;
+    if (left + tooltipWidth > width - 8) {
+      left = Math.max(8, point.x - tooltipWidth - 12);
+    }
+    let top = point.y + 10;
+    if (top + tooltipHeight > height - 8) {
+      top = Math.max(8, point.y - tooltipHeight - 14);
+    }
+    left = clamp(left, 8, Math.max(8, width - tooltipWidth - 8));
+    top = clamp(top, 8, Math.max(8, height - tooltipHeight - 8));
     this.tooltipEl.style.left = `${left}px`;
     this.tooltipEl.style.top = `${top}px`;
+  }
+
+  buildDefaultTooltip(context) {
+    const doc = this.root.ownerDocument || document;
+    const stats = context.stats;
+    const wrapper = doc.createElement("div");
+    wrapper.className = "cbp-tt";
+
+    const head = doc.createElement("div");
+    head.className = "cbp-tt-head";
+    const swatch = doc.createElement("span");
+    swatch.className = "cbp-tt-swatch";
+    swatch.style.background = context.series.color;
+    const title = doc.createElement("span");
+    title.className = "cbp-tt-title";
+    const seriesIsPlaceholder =
+      context.series.label === "Distribution" && this.normalized.series.length <= 1;
+    title.textContent =
+      seriesIsPlaceholder || context.category.label === context.series.label
+        ? context.category.label
+        : `${context.category.label} / ${context.series.label}`;
+    const count = doc.createElement("span");
+    count.className = "cbp-tt-count";
+    count.textContent = `n=${stats.count}`;
+    head.append(swatch, title, count);
+    wrapper.append(head);
+
+    if (context.value !== null) {
+      const observation = doc.createElement("div");
+      observation.className = "cbp-tt-observation";
+      const observationLabel = doc.createElement("span");
+      observationLabel.className = "cbp-tt-observation-label";
+      observationLabel.textContent =
+        context.point?.label || (context.type === "outlier" ? "Outlier" : "Value");
+      const observationValue = doc.createElement("b");
+      observationValue.className = "cbp-tt-observation-value";
+      observationValue.textContent = context.formattedValue;
+      observation.append(observationLabel, observationValue);
+      wrapper.append(observation);
+    }
+
+    const probeRow = doc.createElement("div");
+    probeRow.className = "cbp-tt-probe";
+    probeRow.dataset.active = "false";
+    const probeValue = doc.createElement("b");
+    probeValue.className = "cbp-tt-probe-value";
+    const probeMeta = doc.createElement("span");
+    probeMeta.className = "cbp-tt-probe-meta";
+    probeRow.append(probeValue, probeMeta);
+    wrapper.append(probeRow);
+
+    let distribution = null;
+    if (this.options.tooltip.distribution !== false) {
+      distribution = this.buildTooltipDistribution(doc, context);
+      if (distribution) wrapper.append(distribution.svg);
+    }
+
+    const grid = doc.createElement("div");
+    grid.className = "cbp-tt-grid";
+    const cells = [
+      ["Median", formatNumber(stats.median)],
+      ["IQR", `${formatNumber(stats.q1)} – ${formatNumber(stats.q3)}`],
+      ["Whiskers", `${formatNumber(stats.lowerWhisker)} – ${formatNumber(stats.upperWhisker)}`],
+      ["Range", `${formatNumber(stats.min)} – ${formatNumber(stats.max)}`]
+    ];
+    if (stats.outliers.length) cells.push(["Outliers", String(stats.outliers.length)]);
+    for (const [label, value] of cells) {
+      const cell = doc.createElement("div");
+      cell.className = "cbp-tt-stat";
+      const labelEl = doc.createElement("span");
+      labelEl.className = "cbp-tt-stat-label";
+      labelEl.textContent = label;
+      const valueEl = doc.createElement("span");
+      valueEl.className = "cbp-tt-stat-value";
+      valueEl.textContent = value;
+      cell.append(labelEl, valueEl);
+      grid.append(cell);
+    }
+    wrapper.append(grid);
+
+    if (this.options.tooltip.distribution !== false && context.density.bandwidth !== null) {
+      const foot = doc.createElement("div");
+      foot.className = "cbp-tt-foot";
+      foot.textContent = `KDE bandwidth ${formatNumber(context.density.bandwidth)}`;
+      wrapper.append(foot);
+    }
+
+    return {
+      node: wrapper,
+      refs: {
+        probeRow,
+        probeValue,
+        probeMeta,
+        sparkValue: distribution?.valueLine ?? null,
+        sparkValueDot: distribution?.valueDot ?? null,
+        sparkScaleX: distribution?.scaleX ?? null,
+        sparkScaleY: distribution?.scaleY ?? null
+      }
+    };
+  }
+
+  buildTooltipDistribution(doc, context) {
+    const density = context.density;
+    const stats = context.stats;
+    if (!density.points.length || density.maxDensity <= 0) return null;
+    const width = 224;
+    const height = 48;
+    const baseline = height - 5;
+    const topPadding = 5;
+    const [minimum, maximum] = density.domain;
+    const span = maximum - minimum || 1;
+    const scaleX = (value) => 4 + ((value - minimum) / span) * (width - 8);
+    const scaleY = (value) =>
+      baseline - (density.maxDensity ? value / density.maxDensity : 0) * (baseline - topPadding);
+    const svg = doc.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "cbp-tt-spark");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("aria-hidden", "true");
+    const color = context.series.color;
+
+    if (stats.q1 !== null && stats.q3 !== null) {
+      svg.append(
+        svgEl("rect", {
+          class: "cbp-tt-spark-iqr",
+          x: roundCoordinate(scaleX(stats.q1)),
+          y: topPadding,
+          width: roundCoordinate(Math.max(1, scaleX(stats.q3) - scaleX(stats.q1))),
+          height: baseline - topPadding,
+          fill: color,
+          "fill-opacity": 0.14
+        })
+      );
+    }
+
+    const line = density.points
+      .map(
+        (densityPoint, index) =>
+          `${index === 0 ? "M" : "L"}${roundCoordinate(scaleX(densityPoint.value))},${roundCoordinate(
+            scaleY(densityPoint.density)
+          )}`
+      )
+      .join(" ");
+    svg.append(
+      svgEl("path", {
+        class: "cbp-tt-spark-area",
+        d: `${line} L${roundCoordinate(scaleX(maximum))},${baseline} L${roundCoordinate(
+          scaleX(minimum)
+        )},${baseline} Z`,
+        fill: color,
+        "fill-opacity": 0.28,
+        stroke: color,
+        "stroke-width": 1.2
+      })
+    );
+
+    if (stats.median !== null) {
+      svg.append(
+        svgEl("line", {
+          class: "cbp-tt-spark-median",
+          x1: roundCoordinate(scaleX(stats.median)),
+          x2: roundCoordinate(scaleX(stats.median)),
+          y1: topPadding,
+          y2: baseline,
+          stroke: color,
+          "stroke-width": 1.4,
+          "stroke-dasharray": "2 2"
+        })
+      );
+    }
+
+    const valueLine = svgEl("line", {
+      class: "cbp-tt-spark-value",
+      y1: topPadding - 2,
+      y2: baseline,
+      "stroke-width": 1.4,
+      visibility: "hidden"
+    });
+    const valueDot = svgEl("circle", {
+      class: "cbp-tt-spark-value-dot",
+      r: 2.6,
+      fill: color,
+      visibility: "hidden"
+    });
+    svg.append(valueLine, valueDot);
+
+    return { svg, valueLine, valueDot, scaleX, scaleY };
+  }
+
+  updateTooltipProbe(context) {
+    const refs = this.tooltipRefs;
+    if (!refs) return;
+    const probe = context.probe;
+    refs.probeRow.dataset.active = probe ? "true" : "false";
+    if (probe) {
+      refs.probeValue.textContent = formatNumber(probe.value);
+      refs.probeMeta.textContent = `${ordinalPercentile(probe.percentile)} percentile · ${
+        probe.countBelow
+      } below · ${probe.countAbove} above`;
+    }
+
+    const markerValue = probe?.value ?? context.value;
+    const markerDensity = probe?.density ??
+      (context.value === null ? null : interpolateDensity(context.density, context.value));
+    if (
+      markerValue === null ||
+      markerDensity === null ||
+      !refs.sparkValue ||
+      !refs.sparkValueDot ||
+      !refs.sparkScaleX ||
+      !refs.sparkScaleY
+    ) {
+      refs.sparkValue?.setAttribute("visibility", "hidden");
+      refs.sparkValueDot?.setAttribute("visibility", "hidden");
+      return;
+    }
+
+    const x = roundCoordinate(refs.sparkScaleX(markerValue));
+    refs.sparkValue.setAttribute("visibility", "visible");
+    refs.sparkValue.setAttribute("x1", String(x));
+    refs.sparkValue.setAttribute("x2", String(x));
+    refs.sparkValueDot.setAttribute("visibility", "visible");
+    refs.sparkValueDot.setAttribute("cx", String(x));
+    refs.sparkValueDot.setAttribute(
+      "cy",
+      String(roundCoordinate(refs.sparkScaleY(markerDensity)))
+    );
   }
 
   resolveInteractivePoint(item) {
@@ -1845,25 +2241,140 @@ function ensureStyles() {
 }
 .cbp-tooltip {
   position: absolute;
-  z-index: 5;
-  max-width: 230px;
+  z-index: 20;
+  max-width: 280px;
   border: 1px solid var(--cbp-tooltip-border, #d8dee9);
-  border-radius: 7px;
-  padding: 8px 10px;
+  border-radius: 10px;
+  padding: 9px 11px;
   background: var(--cbp-tooltip-bg, #ffffff);
   color: var(--cbp-tooltip-text, #172033);
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.2);
   font-size: 12px;
-  line-height: 1.35;
+  font-weight: 620;
+  line-height: 1.45;
   white-space: pre-line;
   pointer-events: none;
   opacity: 0;
-  transform: translateY(2px);
-  transition: opacity 100ms ease, transform 100ms ease;
+  transform: translateY(3px);
+  transition: opacity 90ms ease, transform 90ms ease;
 }
 .cbp-tooltip[data-visible="true"] {
   opacity: 1;
   transform: translateY(0);
+}
+.cbp-tt {
+  min-width: 208px;
+  white-space: normal;
+}
+.cbp-tt-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.cbp-tt-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 18%, transparent);
+}
+.cbp-tt-title {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cbp-tt-count {
+  flex: none;
+  margin-left: auto;
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  font-size: 10px;
+  font-weight: 700;
+}
+.cbp-tt-observation {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 7px 0 1px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.cbp-tt-observation-label {
+  overflow: hidden;
+  color: color-mix(in srgb, currentColor 64%, transparent);
+  font-size: 10px;
+  font-weight: 680;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cbp-tt-observation-value {
+  flex: none;
+  font-size: 14px;
+  font-weight: 820;
+  font-variant-numeric: tabular-nums;
+}
+.cbp-tt-probe {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 7px 0 1px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.cbp-tt-probe[data-active="false"] {
+  display: none;
+}
+.cbp-tt-probe-value {
+  font-size: 14px;
+  font-weight: 820;
+  font-variant-numeric: tabular-nums;
+}
+.cbp-tt-probe-meta {
+  color: color-mix(in srgb, currentColor 64%, transparent);
+  font-size: 10px;
+  font-weight: 640;
+}
+.cbp-tt-spark {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 6px 0 0;
+}
+.cbp-tt-spark-value {
+  stroke: currentColor;
+  opacity: 0.75;
+}
+.cbp-tt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin-top: 7px;
+}
+.cbp-tt-stat-label {
+  display: block;
+  color: color-mix(in srgb, currentColor 56%, transparent);
+  font-size: 8.5px;
+  font-weight: 780;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.cbp-tt-stat-value {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.cbp-tt-foot {
+  margin-top: 7px;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding-top: 5px;
+  color: color-mix(in srgb, currentColor 52%, transparent);
+  font-size: 9px;
+  font-weight: 640;
 }
 .cbp-state {
   display: grid;
@@ -1884,19 +2395,6 @@ function ensureStyles() {
 }
 `;
   document.head.append(style);
-}
-
-function defaultTooltipContent(context) {
-  if (context.type === "box") {
-    return `${context.category.label} / ${context.series.label}
-Median: ${formatNumber(context.stats.median)}
-IQR: ${formatNumber(context.stats.q1)} - ${formatNumber(context.stats.q3)}
-Whiskers: ${formatNumber(context.stats.lowerWhisker)} - ${formatNumber(context.stats.upperWhisker)}
-n=${context.stats.count}`;
-  }
-  const label = context.point?.label ? `${context.point.label}: ` : "";
-  return `${context.type === "outlier" ? "Outlier" : "Value"} ${context.category.label} / ${context.series.label}
-${label}${formatNumber(context.value)}`;
 }
 
 function resolveTarget(target) {
@@ -1924,6 +2422,20 @@ function normalizeOptions(options) {
   }
   next.style.plotPadding = expandPadding(next.style.plotPadding);
   next.tooltip.followCursor = next.tooltip.followCursor !== false;
+  next.tooltip.distribution = next.tooltip.distribution !== false;
+  next.probe.enabled = next.probe.enabled !== false;
+  next.density.trim = next.density.trim !== false;
+  next.density.samples = clampInteger(
+    next.density.samples,
+    16,
+    512,
+    DEFAULT_OPTIONS.density.samples
+  );
+  next.density.extent = clamp(
+    toNumber(next.density.extent, DEFAULT_OPTIONS.density.extent),
+    0,
+    8
+  );
   next.legend.position = ["top", "bottom", "left", "right"].includes(next.legend.position)
     ? next.legend.position
     : "top";
@@ -2017,6 +2529,85 @@ function quantile(sorted, p) {
   return sorted[lower] * (1 - weight) + sorted[upper] * weight;
 }
 
+function automaticBandwidth(sorted) {
+  const count = sorted.length;
+  let standardDeviation = 0;
+  if (count > 1) {
+    const mean = sorted.reduce((sum, value) => sum + value, 0) / count;
+    standardDeviation = Math.sqrt(
+      sorted.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (count - 1)
+    );
+  }
+  const iqrSpread = count > 1 ? (quantile(sorted, 0.75) - quantile(sorted, 0.25)) / 1.34 : 0;
+  const spreads = [standardDeviation, iqrSpread].filter(
+    (spread) => Number.isFinite(spread) && spread > 0
+  );
+  if (spreads.length) {
+    const bandwidth = 0.9 * Math.min(...spreads) * count ** (-1 / 5);
+    if (Number.isFinite(bandwidth) && bandwidth > 0) return bandwidth;
+  }
+  const magnitude = Math.max(...sorted.map((value) => Math.abs(value)), 0);
+  return Math.max(magnitude * 0.01, 1e-3);
+}
+
+function lowerBound(sorted, value) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function upperBound(sorted, value) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] <= value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function interpolateDensity(density, value) {
+  const points = density.points;
+  if (!points.length) return 0;
+  if (value <= points[0].value) return value === points[0].value ? points[0].density : 0;
+  const last = points[points.length - 1];
+  if (value >= last.value) return value === last.value ? last.density : 0;
+  let low = 0;
+  let high = points.length - 1;
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    if (points[middle].value <= value) low = middle;
+    else high = middle;
+  }
+  const start = points[low];
+  const end = points[high];
+  const span = end.value - start.value || 1;
+  const weight = (value - start.value) / span;
+  return finiteNonNegative(start.density * (1 - weight) + end.density * weight);
+}
+
+function ordinalPercentile(percentile) {
+  const rounded = Math.round(clamp(percentile, 0, 100));
+  const remainder = rounded % 100;
+  const suffix =
+    remainder >= 11 && remainder <= 13
+      ? "th"
+      : rounded % 10 === 1
+        ? "st"
+        : rounded % 10 === 2
+          ? "nd"
+          : rounded % 10 === 3
+            ? "rd"
+            : "th";
+  return `${rounded}${suffix}`;
+}
+
 function isStatisticalOutlier(stats, value) {
   return (
     Number.isFinite(stats?.lowerFence) &&
@@ -2042,7 +2633,10 @@ function createLinearScale(domain, range) {
   const [d0, d1] = domain;
   const [r0, r1] = range;
   const span = d1 - d0 || 1;
-  return (value) => r0 + ((value - d0) / span) * (r1 - r0);
+  const rangeSpan = r1 - r0 || 1;
+  const scale = (value) => r0 + ((value - d0) / span) * (r1 - r0);
+  scale.invert = (position) => d0 + ((position - r0) / rangeSpan) * span;
+  return scale;
 }
 
 function getTicks(domain, requested = 5) {
@@ -2546,6 +3140,22 @@ function isNode(value) {
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
+}
+
+function clampInteger(value, min, max, fallback) {
+  return Math.round(clamp(toNumber(value, fallback), min, max));
+}
+
+function roundCoordinate(value) {
+  return Number(finiteNumber(value).toFixed(3));
+}
+
+function finiteNumber(value) {
+  return Number.isFinite(value) ? value : 0;
+}
+
+function finiteNonNegative(value) {
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 function mergeOptions(base, override) {

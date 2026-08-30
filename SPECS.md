@@ -10,7 +10,7 @@ The library should be:
 
 **Statistically explicit.** Quartile and outlier calculations are exposed through `computeBoxStats` so callers can test and reuse the same logic.
 
-**Dashboard-native.** Defaults favor compact chart panels, readable labels, responsive SVG, safe tooltips, and theme integration over decorative effects.
+**Dashboard-native.** Defaults favor compact chart panels, readable labels, responsive SVG, safe tooltips with distribution context, and theme integration over decorative effects.
 
 **Framework-independent.** The core package is plain JavaScript and SVG. It works from an ES module import or the generated IIFE bundle.
 
@@ -35,6 +35,8 @@ Callers can enable `dataLabels` to show value labels for the five key box metric
 
 Outliers retain their exact value-axis position and can be swarmed across the perpendicular axis so dense clusters remain visible and hoverable. Callers can tune `outliers.maxSwarmWidth`, `outliers.swarmWidthRatio`, and `outliers.swarmPadding` for crowded dashboard layouts.
 
+The default tooltip renders a compact Gaussian KDE for each group, with an IQR band, median marker, summary grid, and KDE bandwidth. Pointer movement along the active value axis drives a live probe: Y for vertical plots and X for horizontal plots. The tooltip reports the probed value, empirical mid-rank percentile, below/above counts, and interpolated density while moving its curve marker in place. Raw-point and outlier details remain visible alongside the probe. KDEs use the sibling-compatible `density.bandwidth`, `density.trim`, `density.samples`, and `density.extent` options; callers can disable probing with `probe.enabled`, disable the built-in chart with `tooltip.distribution`, or replace the entire tooltip with `tooltip.render`.
+
 For one distribution with no category axis, callers can pass bare values and `mode: "standalone"`:
 
 ```js
@@ -53,6 +55,7 @@ The active value axis accepts independent `min` and `max` bounds: `yAxis` for ve
 
 - `createBoxPlot(target, options)`
 - `computeBoxStats(values, options)`
+- `computeDensity(values, options)`
 - `normalizeData(options)`
 - `BoxPlot`
 

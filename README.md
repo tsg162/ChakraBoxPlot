@@ -1,9 +1,9 @@
 # Chakra Box Plot
 
-A framework-free SVG box plot library for dashboard distributions. It handles grouped categories, quartiles, medians, IQR fences, whiskers, swarmed outliers, optional jittered raw points, responsive rendering, safe tooltips, legend toggles, keyboard exploration, and themeable chart surfaces.
+A framework-free SVG box plot library for dashboard distributions. It handles grouped categories, quartiles, medians, IQR fences, whiskers, swarmed outliers, optional jittered raw points, responsive rendering, safe tooltips with density charts, legend toggles, keyboard exploration, and themeable chart surfaces.
 
 ```js
-import { createBoxPlot, computeBoxStats } from "@chakra-box-plot/core";
+import { createBoxPlot, computeBoxStats, computeDensity } from "@chakra-box-plot/core";
 
 const chart = createBoxPlot("#cycle-time", {
   data: [
@@ -24,7 +24,12 @@ const chart = createBoxPlot("#cycle-time", {
 
 const stats = computeBoxStats([3, 4, 5, 8, 40]);
 console.log(stats.outliers);
+
+const density = computeDensity([3, 4, 5, 8, 40]);
+console.log(density.points);
 ```
+
+The built-in hover tooltip includes a compact Gaussian KDE chart for the hovered group, with its IQR shaded and median marked. Moving along the value axis adds a live probe with the corresponding value, empirical percentile, below/above sample counts, and density marker. Vertical plots read pointer Y; horizontal plots read pointer X. Raw-point and outlier tooltips also retain the hovered observation details. Configure the estimate with `density.bandwidth`, `density.trim`, `density.samples`, and `density.extent`, disable probing with `probe: { enabled: false }`, or hide only the chart with `tooltip: { distribution: false }`. A custom `tooltip.render` callback continues to replace the complete built-in tooltip and receives both `density` and `probe` in its context.
 
 Use `yAxis.min` and `yAxis.max` to set either bound of a vertical plot's value axis. In horizontal mode, use `xAxis.min` and `xAxis.max` instead. Automatic padding and nice rounding still apply to an unspecified bound, while a configured bound remains exact. A complete `valueScale.domain` continues to take precedence over axis bounds.
 

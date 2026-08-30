@@ -1,6 +1,9 @@
 import { createBoxPlot } from "../src/index.js";
 
-let seed = 73;
+const initialParams = new URLSearchParams(location.search);
+const requestedSeed = Number(initialParams.get("seed"));
+let dataSeed = initialParams.has("seed") && Number.isSafeInteger(requestedSeed) && requestedSeed >= 0 ? requestedSeed : 73;
+let seed = dataSeed;
 const charts = {};
 
 const SERIES_VARS = [
@@ -81,6 +84,8 @@ function sample(center, spread) {
 }
 
 function resolveInitialTheme() {
+  const requested = new URLSearchParams(location.search).get("theme");
+  if (requested && THEMES[requested]) return requested;
   let stored = null;
   try {
     stored = localStorage.getItem(STORAGE_KEY);
@@ -128,6 +133,7 @@ function destroyCharts() {
 
 function mountCharts() {
   destroyCharts();
+  seed = dataSeed;
   document.documentElement.dataset.theme = activeTheme;
   updateThemeButtons();
   const base = themeBase();
@@ -296,6 +302,13 @@ function mountCharts() {
   }));
 
   window.demoCharts = charts;
+}
+
+function updateUrl() {
+  const url = new URL(location.href);
+  url.searchParams.set("theme", activeTheme);
+  url.searchParams.set("seed", String(dataSeed));
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
 function makeCycleRows() {
@@ -473,13 +486,24 @@ document.querySelectorAll(".theme-option").forEach((button) => {
     } catch {
       // Ignore storage errors in restricted browsers.
     }
+    updateUrl();
     mountCharts();
   });
 });
 
 document.querySelector("#regenerate").addEventListener("click", () => {
-  seed += 9973;
+  dataSeed += 9973;
+  updateUrl();
   mountCharts();
 });
 
+window.addEventListener("popstate", () => {
+  const params = new URLSearchParams(location.search);
+  const nextSeed = Number(params.get("seed"));
+  if (Number.isSafeInteger(nextSeed) && nextSeed >= 0) dataSeed = nextSeed;
+  if (THEMES[params.get("theme")]) activeTheme = params.get("theme");
+  mountCharts();
+});
+
+updateUrl();
 mountCharts();

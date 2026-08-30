@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { computeBoxStats, createBoxPlot, normalizeData } from "../../src/index.js";
+import { computeBoxStats, computeDensity, createBoxPlot, normalizeData } from "../../src/index.js";
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -60,6 +60,8 @@ describe("box statistics", () => {
     expect(normalized.series.map((item) => item.id)).toEqual(["A", "B"]);
     expect(normalized.groups).toHaveLength(2);
     expect(normalized.groups[0].values).toEqual([4, 5, 6]);
+    expect(normalized.groups[0].density.count).toBe(3);
+    expect(normalized.groups[0].density.points).toHaveLength(64);
     expect(rows[1]).toEqual({ stage: "Pick", team: "A", hours: [5, 6] });
   });
 
@@ -72,6 +74,40 @@ describe("box statistics", () => {
     expect(normalized.series.map((item) => item.id)).toEqual(["Distribution"]);
     expect(normalized.groups).toHaveLength(1);
     expect(normalized.groups[0].values).toEqual([18, 22, 25, 28, 31, 34]);
+  });
+});
+
+describe("distribution density", () => {
+  it("computes a deterministic Gaussian KDE with sibling-compatible defaults", () => {
+    const density = computeDensity([0, 1], {
+      bandwidth: 1,
+      trim: true,
+      samples: 16
+    });
+    const expectedAtZero =
+      (1 / Math.sqrt(2 * Math.PI) + Math.exp(-0.5) / Math.sqrt(2 * Math.PI)) / 2;
+
+    expect(density.count).toBe(2);
+    expect(density.bandwidth).toBe(1);
+    expect(density.domain).toEqual([0, 1]);
+    expect(density.points).toHaveLength(16);
+    expect(density.points[0].density).toBeCloseTo(expectedAtZero, 10);
+    expect(computeDensity([0, 1], { bandwidth: 1, samples: 16 })).toEqual(density);
+  });
+
+  it("handles empty and zero-span distributions without non-finite output", () => {
+    expect(computeDensity([])).toEqual({
+      count: 0,
+      bandwidth: null,
+      domain: [0, 1],
+      points: [],
+      maxDensity: 0
+    });
+
+    const density = computeDensity([10, 10, 10]);
+    expect(density.domain[0]).toBeLessThan(10);
+    expect(density.domain[1]).toBeGreaterThan(10);
+    expect(density.points.every((point) => Number.isFinite(point.density))).toBe(true);
   });
 });
 
@@ -450,9 +486,10 @@ describe("rendering and lifecycle", () => {
 
   it("treats string tooltip render output as text, not HTML", () => {
     const target = mount();
+    const renderTooltip = vi.fn(() => "<strong>Unsafe</strong>");
     createBoxPlot(target, {
       data: [1, 2, 3, 4, 5].map((value) => ({ category: "Safe", value })),
-      tooltip: { render: () => "<strong>Unsafe</strong>" }
+      tooltip: { render: renderTooltip }
     });
 
     const box = target.querySelector(".cbp-box");
@@ -468,6 +505,102 @@ describe("rendering and lifecycle", () => {
     expect(tooltip.dataset.visible).toBe("true");
     expect(tooltip.textContent).toBe("<strong>Unsafe</strong>");
     expect(tooltip.querySelector("strong")).toBeNull();
+    expect(renderTooltip.mock.calls[0][0].density.count).toBe(5);
+    expect(renderTooltip.mock.calls[0][0].probe).toMatchObject({
+      countBelow: expect.any(Number),
+      countAbove: expect.any(Number)
+    });
+  });
+
+  it("renders a rich default tooltip with a distribution chart", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [1, 2, 3, 4, 20].map((value) => ({
+        category: "Priority",
+        team: "North",
+        value
+      })),
+      seriesKey: "team"
+    });
+
+    target.querySelector(".cbp-box").dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 150, clientY: 100 })
+    );
+    const tooltip = target.querySelector(".cbp-tooltip");
+    expect(tooltip.querySelector(".cbp-tt-title").textContent).toBe("Priority / North");
+    expect(tooltip.querySelector(".cbp-tt-count").textContent).toBe("n=5");
+    expect(tooltip.querySelector(".cbp-tt-spark-area")).not.toBeNull();
+    expect(tooltip.querySelector(".cbp-tt-spark-iqr")).not.toBeNull();
+    expect(tooltip.querySelector(".cbp-tt-spark-median")).not.toBeNull();
+    expect(tooltip.querySelector(".cbp-tt-probe").dataset.active).toBe("true");
+    expect(tooltip.querySelector(".cbp-tt-probe-meta").textContent).toMatch(
+      /percentile · \d+ below · \d+ above/
+    );
+    expect(tooltip.textContent).toContain("Whiskers");
+    expect(tooltip.textContent).toContain("KDE bandwidth");
+
+    target.querySelector(".cbp-outlier").dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 160, clientY: 80 })
+    );
+    expect(tooltip.querySelector(".cbp-tt-observation-label").textContent).toBe("Outlier");
+    expect(tooltip.querySelector(".cbp-tt-spark-value")).not.toBeNull();
+    expect(tooltip.querySelector(".cbp-tt-spark-value-dot")).not.toBeNull();
+  });
+
+  it("maps pointer position through vertical and horizontal value axes", () => {
+    const vertical = mount(720, 360);
+    const horizontal = mount(720, 360);
+    const verticalContexts = [];
+    const horizontalContexts = [];
+    const data = [0, 2, 4, 6, 8, 10];
+
+    createBoxPlot(vertical, {
+      data,
+      valueScale: { domain: [0, 10] },
+      tooltip: { render: (context) => verticalContexts.push(context) && "vertical" }
+    });
+    createBoxPlot(horizontal, {
+      data,
+      orientation: "horizontal",
+      valueScale: { domain: [0, 10] },
+      tooltip: { render: (context) => horizontalContexts.push(context) && "horizontal" }
+    });
+
+    const verticalBox = vertical.querySelector(".cbp-box");
+    verticalBox.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 320, clientY: 70 })
+    );
+    verticalBox.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 320, clientY: 220 })
+    );
+    expect(verticalContexts[0].probe.value).toBeGreaterThan(verticalContexts[1].probe.value);
+
+    const horizontalBox = horizontal.querySelector(".cbp-box");
+    horizontalBox.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 120, clientY: 150 })
+    );
+    horizontalBox.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 580, clientY: 150 })
+    );
+    expect(horizontalContexts[1].probe.value).toBeGreaterThan(horizontalContexts[0].probe.value);
+    expect(horizontalContexts[1].probe.percentile).toBeGreaterThan(
+      horizontalContexts[0].probe.percentile
+    );
+  });
+
+  it("can disable the built-in distribution chart", () => {
+    const target = mount();
+    createBoxPlot(target, {
+      data: [1, 2, 3, 4, 5],
+      tooltip: { distribution: false }
+    });
+
+    target.querySelector(".cbp-box").dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 150, clientY: 100 })
+    );
+    const tooltip = target.querySelector(".cbp-tooltip");
+    expect(tooltip.querySelector(".cbp-tt-spark")).toBeNull();
+    expect(tooltip.textContent).not.toContain("KDE bandwidth");
   });
 
   it("anchors the tooltip to the hovered mark when followCursor is false", () => {
